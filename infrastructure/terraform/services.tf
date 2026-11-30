@@ -154,6 +154,8 @@ locals {
 
     reference_refresh = ["civicquest", "refresh-reference"]
 
+    reminders = ["civicquest", "reminders"]
+
     web = ["node", "apps/web/server.js"]
 
   }
@@ -181,7 +183,8 @@ resource "aws_iam_role_policy" "scheduler" {
         Effect = "Allow"
         Action = ["ecs:RunTask"]
         Resource = [aws_ecs_task_definition.app["retention"].arn,
-                    aws_ecs_task_definition.app["reference_refresh"].arn]
+                    aws_ecs_task_definition.app["reference_refresh"].arn,
+                    aws_ecs_task_definition.app["reminders"].arn]
       },
       {
         Effect = "Allow"
@@ -201,6 +204,10 @@ locals {
     reference-refresh = {
       expression = "cron(0 3 1 * ? *)"
       task       = "reference_refresh"
+    }
+    action-reminders = {
+      expression = "rate(1 hour)"
+      task       = "reminders"
     }
   }
 }

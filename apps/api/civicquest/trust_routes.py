@@ -2,6 +2,7 @@ import re
 
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 
 from . import progress, reports, schemas
 from .auth import current_user, moderator, optional_user, registered
@@ -214,8 +215,19 @@ def follow(rid: str, user=Depends(registered), db=Depends(get_db, scope="functio
     report = reports.get_report(db, rid, user)
     if report.report_type != "place" or not reports.is_public(report):
         fail("FOLLOW_UNAVAILABLE", "Following is unavailable for this report", 403)
-    if not db.get(ReportFollow, (rid, user.id)):
-        db.add(ReportFollow(report_id=rid, user_id=user.id))
+    aliases = user_ids(db, user.id)
+    if not db.scalar(
+        select(ReportFollow.report_id).where(
+            ReportFollow.report_id == rid, ReportFollow.user_id.in_(aliases)
+        )
+    ):
+        # Two retries can both pass the read above. Keep the absolute "follow"
+        # mutation successful and leave the composite key as the final guard.
+        db.execute(
+            insert(ReportFollow)
+            .values(report_id=rid, user_id=user.id)
+            .on_conflict_do_nothing(index_elements=["report_id", "user_id"])
+        )
     return {"following": True}
 
 

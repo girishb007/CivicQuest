@@ -6,7 +6,45 @@ from sqlalchemy import func, select, update
 
 from .common import fail
 from .geo import point
-from .models import Area, Officer, PostalPlace, Representative
+from .models import Area, Authority, Officer, PostalPlace, Representative
+
+
+def import_operational_ownership(db, document):
+    if document.get("type") != "CivicQuestOperationalOwnershipSnapshot" or not document.get("rules"):
+        fail("INVALID_OWNERSHIP_SNAPSHOT", "Use a nonempty reviewed operational-ownership snapshot")
+    if not document.get("reviewed") or not document.get("reviewed_at"):
+        fail("OWNERSHIP_REVIEW_REQUIRED", "Ownership rules need a dated human review")
+    wards = list(db.scalars(select(Area).where(
+        Area.area_type == "ward", Area.active.is_(True), Area.code.like("BMC-%")
+    ).order_by(Area.code)))
+    if len(wards) != 24:
+        fail("BMC_WARD_COVERAGE", "Install all 24 active BMC wards before ownership rules", 409)
+    imported = []
+    for rule in document["rules"]:
+        required = {"category_family", "name", "department", "source_url", "effective_from"}
+        if not required.issubset(rule) or rule["category_family"] not in {"waste", "water"}:
+            fail("INVALID_OWNERSHIP_RULE", "Only explicitly reviewed waste or water rules are accepted")
+        for area in wards:
+            existing = db.scalar(select(Authority).where(
+                Authority.area_id == area.id,
+                Authority.category_family == rule["category_family"],
+                Authority.reviewed.is_(True),
+                Authority.effective_to.is_(None),
+            ))
+            if existing and existing.source_url != rule["source_url"]:
+                fail("OWNERSHIP_RULE_CONFLICT", f"Expire the reviewed {area.code} {rule['category_family']} rule", 409)
+            row = existing or Authority(area_id=area.id, category_family=rule["category_family"])
+            row.name = rule["name"].replace("{ward}", area.name)
+            row.department = rule["department"]
+            row.source_url = rule["source_url"]
+            row.effective_from = rule["effective_from"]
+            row.effective_to = None
+            row.reviewed = True
+            if not existing:
+                db.add(row)
+            imported.append(row)
+    db.flush()
+    return imported
 
 
 def import_representatives(db, document):
@@ -40,6 +78,7 @@ def import_representatives(db, document):
         row.area_id = area.id
         row.party = item["party"].strip()
         row.photo_url = item.get("photo_url") or None
+        row.photo_source_url = item.get("photo_source_url") or None
         row.source_url = item["source_url"]
         row.effective_from = item["effective_from"]
         row.effective_to = item.get("effective_to")

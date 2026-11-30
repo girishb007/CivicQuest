@@ -1,0 +1,39 @@
+{
+  "synthetic_only": true,
+  "physical_device_validation": false,
+  "workflows": 4,
+  "max_concurrent_workflows": 2,
+  "valid_inputs": {
+    "mp4": 20278,
+    "webm": 27938
+  },
+  "processed": 4,
+  "rejected": {
+    "mime_mismatch": 1,
+    "over_15_seconds": 1
+  },
+  "repeat_completion_stable": true,
+  "poster_derivatives": 4,
+  "private_three_frame_safety_sheets": 4,
+  "public_discovery_leaks": 0,
+  "xp_events": 0,
+  "total_derivative_bytes": 86778,
+  "latency_ms": {
+    "min": 259.92,
+    "median": 316.08,
+    "p95": 316.08,
+    "max": 316.36
+  },
+  "status": "passed",
+  "wall_seconds": 1.25,
+  "driver_cpu_seconds": 0.58,
+  "driver_max_rss_mib": 109.0,
+  "limits": {
+    "max_workflows": 6,
+    "max_concurrency": 3,
+    "api_timeout_seconds": 120,
+    "input_resolution": "160x120",
+    "valid_duration_seconds": 2,
+    "over_limit_probe_seconds": 16
+  }
+}

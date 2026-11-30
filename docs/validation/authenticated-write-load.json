@@ -1,0 +1,87 @@
+{
+  "generated_at": "2026-09-25T04:41:23.488433+00:00",
+  "scope": "local authenticated CSRF-protected writes against real API and PostGIS",
+  "concurrent_users": 12,
+  "duplicate_requests_per_user": 2,
+  "total_requests": 96,
+  "duration_seconds": 1.35,
+  "failures": 0,
+  "measurements": {
+    "follow": {
+      "requests": 24,
+      "successes": 24,
+      "errors": 0,
+      "p50_ms": 109.44,
+      "p95_ms": 124.45,
+      "max_ms": 125.38,
+      "statuses": {
+        "200": 24
+      },
+      "error_codes": {}
+    },
+    "portrait": {
+      "requests": 24,
+      "successes": 24,
+      "errors": 0,
+      "p50_ms": 77.42,
+      "p95_ms": 90.87,
+      "max_ms": 92.73,
+      "statuses": {
+        "200": 24
+      },
+      "error_codes": {}
+    },
+    "seen": {
+      "requests": 24,
+      "successes": 24,
+      "errors": 0,
+      "p50_ms": 108.46,
+      "p95_ms": 129.79,
+      "max_ms": 131.23,
+      "statuses": {
+        "200": 24
+      },
+      "error_codes": {}
+    },
+    "vote": {
+      "requests": 24,
+      "successes": 24,
+      "errors": 0,
+      "p50_ms": 85.28,
+      "p95_ms": 105.91,
+      "max_ms": 107.97,
+      "statuses": {
+        "200": 24
+      },
+      "error_codes": {}
+    }
+  },
+  "database_invariants": {
+    "counts": {
+      "seen_confirmations": 12,
+      "votes": 12,
+      "follows": 12,
+      "selected_portraits": 12,
+      "escalation_cases": 1,
+      "xp_events": 0
+    },
+    "checks": {
+      "one_seen_per_citizen": true,
+      "one_vote_per_citizen": true,
+      "one_follow_per_citizen": true,
+      "absolute_profile_update": true,
+      "single_threshold_case": true,
+      "no_attention_xp": true
+    },
+    "passed": true
+  },
+  "fixture_cleanup": {
+    "remaining": {
+      "report": 0,
+      "users": 0,
+      "sessions": 0
+    },
+    "passed": true
+  },
+  "passed": true
+}

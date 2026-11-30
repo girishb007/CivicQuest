@@ -34,7 +34,9 @@ CATEGORIES = [
     ("overflowing_bin", "Overflowing bins", "place", "waste"),
     ("pothole", "Potholes", "place", "roads"),
     ("water_leak", "Water leakage", "place", "water"),
-    ("open_drain", "Open drains", "place", "water"),
+    ("open_drain", "Open drains", "place", "drainage"),
+    ("streetlight", "Streetlights", "place", "lighting"),
+    ("other", "Other civic issue", "place", "other"),
     ("littering", "Littering", "civic_catch", "behavior"),
     ("spitting", "Spitting", "civic_catch", "behavior"),
     ("public_urination", "Public urination", "civic_catch", "behavior"),
@@ -94,12 +96,16 @@ def seed(db):
     cfg = settings()
     if not cfg.demo_mode or cfg.env not in {"local", "test"}:
         raise RuntimeError("Demo seed is forbidden in live environments")
+    for code, name, typ, family in CATEGORIES:
+        category = db.get(Category, code)
+        if not category:
+            db.add(Category(code=code, name=name, report_type=typ, family=family))
+        else:
+            category.name, category.report_type, category.family, category.active = name, typ, family, True
+    db.flush()
     if db.get(User, fixed("maya")):
         seed_electoral_context(db)
         return
-    for code, name, typ, family in CATEGORIES:
-        if not db.get(Category, code):
-            db.add(Category(code=code, name=name, report_type=typ, family=family))
 
     def polygon(code, name, typ, x1, y1, x2, y2):
         return {

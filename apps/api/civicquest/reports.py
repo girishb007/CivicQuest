@@ -207,6 +207,7 @@ def serialize(db, report, user=None, detail=False, context=None):
         "area_id": area.id if area else None,
         "area": area.name if area else None,
         "demo": report.demo,
+        "provenance": media.flags.get("provenance") if media and media.flags else None,
         "owner_label": "Owner not confirmed",
         "can_verify": bool(
             user

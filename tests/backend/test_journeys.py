@@ -1,13 +1,29 @@
+import io
 import uuid
+from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
 
 import pytest
-from civicquest.db import get_db
+from civicquest.config import settings
+from civicquest.db import get_db, now
 from civicquest.geo import point
 from civicquest.main import app
-from civicquest.models import Area, Category, EscalationCase, Report, ShareCard, User
+from civicquest.models import (
+    Area,
+    Category,
+    Dataset,
+    EscalationCase,
+    Identity,
+    OAuthState,
+    Report,
+    ShareCard,
+    User,
+)
 from civicquest.sharing import render_card
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import select
 
 
@@ -49,6 +65,213 @@ def new_report(db, author, report_type="place"):
     db.add(report)
     db.flush()
     return report
+
+
+def test_feed_distance_filter_uses_postgis_and_validates_range(db, clients):
+    visitor, visitor_id = clients()
+    nearby = new_report(db, visitor_id)
+    nearby.title = "Nearby report"
+    nearby.location = point(19.076, 72.878)
+    far = new_report(db, visitor_id)
+    far.title = "Far report"
+    far.location = point(19.70, 72.878)
+    db.flush()
+
+    fifteen = visitor.get("/api/v1/feed/places?lat=19.076&lng=72.878&radius_km=15").json()["items"]
+    hundred = visitor.get("/api/v1/feed/places?lat=19.076&lng=72.878&radius_km=100").json()["items"]
+    assert nearby.id in {item["id"] for item in fifteen}
+    assert far.id not in {item["id"] for item in fifteen}
+    assert far.id in {item["id"] for item in hundred}
+    invalid = visitor.get("/api/v1/feed/places?lat=19.076&lng=72.878&radius_km=25")
+    assert invalid.status_code == 400
+    assert invalid.json()["error"]["code"] == "INVALID_DISTANCE_FILTER"
+
+
+def test_google_link_start_is_visible_and_uses_pkce(db, clients, monkeypatch):
+    visitor, _ = clients()
+    monkeypatch.setenv("CQ_GOOGLE_CLIENT_ID", "test-client.apps.googleusercontent.com")
+    monkeypatch.setenv("CQ_GOOGLE_CLIENT_SECRET", "test-secret")
+    settings.cache_clear()
+    try:
+        config = visitor.get("/api/v1/config").json()
+        assert config["google"] == {
+            "enabled": True,
+            "callback_url": "http://localhost:3000/api/v1/auth/google/callback",
+        }
+        response = visitor.post("/api/v1/auth/link/google")
+        assert response.status_code == 200
+        parsed = urlparse(response.json()["url"])
+        params = parse_qs(parsed.query)
+        assert parsed.netloc == "accounts.google.com"
+        assert params["client_id"] == ["test-client.apps.googleusercontent.com"]
+        assert params["redirect_uri"] == [config["google"]["callback_url"]]
+        assert params["code_challenge_method"] == ["S256"]
+        assert params["scope"] == ["openid email profile"]
+    finally:
+        settings.cache_clear()
+
+
+def test_google_callback_cancellation_is_clear_and_state_is_single_use(db, clients, monkeypatch):
+    visitor, _ = clients()
+    other_visitor, _ = clients()
+    monkeypatch.setenv("CQ_GOOGLE_CLIENT_ID", "test-client.apps.googleusercontent.com")
+    monkeypatch.setenv("CQ_GOOGLE_CLIENT_SECRET", "test-secret")
+    settings.cache_clear()
+    try:
+        started = visitor.post("/api/v1/auth/link/google").json()
+        state = parse_qs(urlparse(started["url"]).query)["state"][0]
+        wrong_session = other_visitor.get(
+            f"/api/v1/auth/google/callback?state={state}&error=access_denied",
+            follow_redirects=False,
+        )
+        assert wrong_session.status_code == 303
+        assert wrong_session.headers["location"] == "/profile?google_auth=invalid_state"
+        cancelled = visitor.get(
+            f"/api/v1/auth/google/callback?state={state}&error=access_denied",
+            follow_redirects=False,
+        )
+        assert cancelled.status_code == 303
+        assert cancelled.headers["location"] == "/profile?google_auth=cancelled"
+        stored = db.scalar(select(OAuthState).where(OAuthState.state_hash.is_not(None)))
+        assert stored.consumed is True
+
+        replay = visitor.get(
+            f"/api/v1/auth/google/callback?state={state}&code=replayed",
+            follow_redirects=False,
+        )
+        assert replay.status_code == 303
+        assert replay.headers["location"] == "/profile?google_auth=invalid_state"
+    finally:
+        settings.cache_clear()
+
+
+def test_google_callback_links_verified_identity_and_rotates_session(db, clients, monkeypatch):
+    from civicquest import routes
+    from civicquest.common import digest
+    from civicquest.models import Session
+
+    visitor, visitor_id = clients()
+    old_token = visitor.cookies["cq_session"]
+    old_csrf = visitor.cookies["cq_csrf"]
+    monkeypatch.setenv("CQ_GOOGLE_CLIENT_ID", "test-client.apps.googleusercontent.com")
+    monkeypatch.setenv("CQ_GOOGLE_CLIENT_SECRET", "test-secret")
+    settings.cache_clear()
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def fetch_token(self, url, code, code_verifier):
+            assert url == "https://oauth2.googleapis.com/token"
+            assert code == "provider-code"
+            assert code_verifier
+            return {"id_token": "signed-id-token"}
+
+    class FakeKeyResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"keys": [{"kid": "test-key"}]}
+
+    class FakeClaims(dict):
+        def validate(self, leeway):
+            assert leeway == 30
+
+    class FakeJwt:
+        def __init__(self, algorithms):
+            assert algorithms == ["RS256"]
+
+        def decode(self, token, keys, claims_options):
+            assert token == "signed-id-token"
+            assert keys["keys"][0]["kid"] == "test-key"
+            assert claims_options["aud"]["value"] == "test-client.apps.googleusercontent.com"
+            return FakeClaims(
+                sub="google-subject-1",
+                email="citizen@example.com",
+                name="Mumbai Citizen",
+                email_verified=True,
+            )
+
+    monkeypatch.setattr(routes, "OAuth2Client", FakeClient)
+    monkeypatch.setattr(routes.httpx, "get", lambda *args, **kwargs: FakeKeyResponse())
+    monkeypatch.setattr(routes, "JsonWebToken", FakeJwt)
+    try:
+        started = visitor.post("/api/v1/auth/link/google").json()
+        state = parse_qs(urlparse(started["url"]).query)["state"][0]
+        linked = visitor.get(
+            f"/api/v1/auth/google/callback?state={state}&code=provider-code",
+            follow_redirects=False,
+        )
+        assert linked.status_code == 303
+        assert linked.headers["location"] == "/profile?google_auth=connected"
+        assert visitor.cookies["cq_session"] != old_token
+        old_session = db.scalar(select(Session).where(Session.token_hash == digest(old_token)))
+        assert old_session.revoked is True
+        with TestClient(app, base_url="http://localhost:3000") as fixed:
+            fixed.cookies.set("cq_session", old_token)
+            fixed.cookies.set("cq_csrf", old_csrf)
+            fixed.headers["x-csrf-token"] = old_csrf
+            assert fixed.get("/api/v1/me").status_code == 401
+        identity = db.scalar(
+            select(Identity).where(
+                Identity.provider == "google", Identity.subject == "google-subject-1"
+            )
+        )
+        assert identity.user_id == visitor_id
+        profile = visitor.get("/api/v1/me").json()
+        assert profile["identity_type"] == "registered"
+        assert profile["display_name"] == "Mumbai Citizen"
+        assert profile["linked_providers"] == ["google"]
+    finally:
+        settings.cache_clear()
+
+
+def test_google_callback_session_and_provider_failures_return_to_profile(db, clients, monkeypatch):
+    from civicquest import routes
+
+    visitor, _ = clients()
+    monkeypatch.setenv("CQ_GOOGLE_CLIENT_ID", "test-client.apps.googleusercontent.com")
+    monkeypatch.setenv("CQ_GOOGLE_CLIENT_SECRET", "test-secret")
+    settings.cache_clear()
+    try:
+        started = visitor.post("/api/v1/auth/link/google").json()
+        state = parse_qs(urlparse(started["url"]).query)["state"][0]
+
+        class BrokenClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+            def fetch_token(self, *args, **kwargs):
+                raise RuntimeError("synthetic provider outage")
+
+        monkeypatch.setattr(routes, "OAuth2Client", BrokenClient)
+        unavailable = visitor.get(
+            f"/api/v1/auth/google/callback?state={state}&code=provider-code",
+            follow_redirects=False,
+        )
+        assert unavailable.headers["location"] == "/profile?google_auth=provider_unavailable"
+
+        visitor.cookies.clear()
+        expired = visitor.get(
+            "/api/v1/auth/google/callback?state=anything&code=provider-code",
+            follow_redirects=False,
+        )
+        assert expired.headers["location"] == "/profile?google_auth=session_expired"
+    finally:
+        settings.cache_clear()
 
 
 def test_guest_vote_csrf_and_two_independent_verifiers(db, clients):
@@ -177,6 +400,105 @@ def test_live_catch_photo_is_profile_only_and_awards_zero_xp(db, clients):
     assert wall.json()["items"][0]["location"]["lat"] == pytest.approx(19.018)
 
 
+def test_uncertain_catch_requires_moderator_before_publication_and_author_can_remove(db, clients):
+    owner, owner_id = clients(True)
+    owner_user = db.get(User, owner_id)
+    owner_user.handle = "review_" + uuid.uuid4().hex[:10]
+    if not db.get(Category, "littering"):
+        db.add(Category(code="littering", name="Littering", report_type="civic_catch", family="behavior"))
+    db.flush()
+    capture = owner.post(
+        "/api/v1/catches/capture-sessions",
+        json={"lat": 19.018, "lng": 72.842, "accuracy_m": 10},
+    ).json()
+    image = Image.new("RGB", (48, 48), "#82562f")
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG")
+    photo = buffer.getvalue()
+    signed = owner.post(
+        f"/api/v1/catches/capture-sessions/{capture['id']}/media/presign",
+        json={"content_type": "image/jpeg", "size": len(photo), "role": "evidence"},
+    ).json()
+    assert owner.put(signed["upload_url"], content=photo, headers=signed["headers"]).status_code == 200
+    assert owner.post(
+        f"/api/v1/catches/capture-sessions/{capture['id']}/media/{signed['id']}/complete"
+    ).status_code == 200
+    posted = owner.post(
+        f"/api/v1/catches/capture-sessions/{capture['id']}/finalize",
+        json={"category": "littering", "description": "Synthetic review evidence.", "address": "Test area"},
+    )
+    assert posted.status_code == 200
+    report_id = posted.json()["id"]
+    assert posted.json()["visibility"] == "pending"
+    assert owner.get(f"/api/v1/profiles/{owner_user.handle}/catches").json()["items"] == []
+
+    reviewer, reviewer_id = clients(True)
+    db.get(User, reviewer_id).role = "moderator"
+    db.flush()
+    case = next(
+        item
+        for item in reviewer.get("/api/v1/admin/moderation/cases").json()["items"]
+        if item["report_id"] == report_id
+    )
+    assert case["kind"] == "catch_safety_review"
+    assert case["details"]["media_id"] == signed["id"]
+    reviewed = reviewer.post(
+        f"/api/v1/admin/catches/{report_id}/decision",
+        json={"decision": "keep", "reason": "Private evidence reviewed for the test."},
+    )
+    assert reviewed.json()["visibility"] == "public"
+    assert len(owner.get(f"/api/v1/profiles/{owner_user.handle}/catches").json()["items"]) == 1
+    assert owner.delete(f"/api/v1/catches/{report_id}").json() == {"removed": True}
+    assert owner.get(f"/api/v1/profiles/{owner_user.handle}/catches").json()["items"] == []
+
+
+def test_live_video_creates_private_three_frame_safety_evidence(db, clients, monkeypatch):
+    owner, owner_id = clients(True)
+    owner_user = db.get(User, owner_id)
+    owner_user.handle = "video_" + uuid.uuid4().hex[:10]
+    if not db.get(Category, "littering"):
+        db.add(Category(code="littering", name="Littering", report_type="civic_catch", family="behavior"))
+    db.flush()
+
+    def fake_run(command, **kwargs):
+        target = Path(command[-1])
+        if command[-1] == "-":
+            return SimpleNamespace(returncode=0, stderr="Duration: 00:00:12.00", stdout="")
+        if target.suffix == ".mp4":
+            target.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"video" * 20)
+        else:
+            Image.new("RGB", (64, 48), "#536b58").save(target, "JPEG")
+        return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+    monkeypatch.setattr("civicquest.media.shutil.which", lambda _: "/test/ffmpeg")
+    monkeypatch.setattr("civicquest.media.subprocess.run", fake_run)
+    capture = owner.post(
+        "/api/v1/catches/capture-sessions",
+        json={"lat": 19.018, "lng": 72.842, "accuracy_m": 10},
+    ).json()
+    video = b"\x1aE\xdf\xa3" + b"live-video" * 20
+    signed = owner.post(
+        f"/api/v1/catches/capture-sessions/{capture['id']}/media/presign",
+        json={"content_type": "video/webm", "size": len(video), "role": "evidence"},
+    ).json()
+    assert owner.put(signed["upload_url"], content=video, headers=signed["headers"]).status_code == 200
+    completed = owner.post(
+        f"/api/v1/catches/capture-sessions/{capture['id']}/media/{signed['id']}/complete"
+    )
+    assert completed.status_code == 200
+    assert completed.json()["kind"] == "video"
+    repeated = owner.post(
+        f"/api/v1/catches/capture-sessions/{capture['id']}/media/{signed['id']}/complete"
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["state"] == "processed"
+    from civicquest.models import Media
+
+    media = db.get(Media, signed["id"])
+    assert media.flags["safety_sample_count"] == 3
+    assert media.flags["safety_key"].startswith(f"original/{media.id}/safety-")
+
+
 def test_comments_and_follows_require_linked_account(db, clients):
     author, author_id = clients()
     guest, _ = clients()
@@ -250,6 +572,57 @@ def test_civic_card_uses_public_profile_and_report_variants_require_resolution(d
     )
     assert rejected.status_code == 400
     assert rejected.json()["error"]["code"] == "VERIFIED_RESOLUTION_REQUIRED"
+    db.get(User, member_id).handle = None
+    db.flush()
+    assert member.get(f"/api/v1/share-cards/{card.id}").json()["state"] == "revoked"
+    assert member.get(f"/api/v1/share-cards/{card.id}/image").status_code == 404
+
+
+def test_every_share_variant_rechecks_its_source_at_delivery(db):
+    from civicquest.models import CivicAction, Participation, Resolution
+    from civicquest.sharing import eligible
+
+    user = User(identity_type="registered", handle="variants_" + uuid.uuid4().hex[:10])
+    area = db.scalar(select(Area).where(Area.active.is_(True), Area.area_type == "ward"))
+    db.add(user)
+    db.flush()
+    action = CivicAction(
+        created_by=user.id,
+        title="Synthetic share Action",
+        description="Testing share delivery eligibility.",
+        organizer="Test",
+        location_name="Test",
+        location=point(19.02, 72.84),
+        starts_at=now() - timedelta(hours=1),
+        ends_at=now() + timedelta(hours=1),
+        capacity=5,
+        status="published",
+    )
+    db.add(action)
+    db.flush()
+    participation = Participation(action_id=action.id, user_id=user.id, state="verified")
+    report = new_report(db, user.id)
+    report.status = "resolved"
+    resolution = Resolution(report_id=report.id, user_id=user.id, description="Resolved", state="accepted")
+    db.add_all([participation, resolution])
+    db.flush()
+    cards = {
+        kind: ShareCard(
+            user_id=user.id,
+            kind=kind,
+            action_id=action.id if kind == "cleanup" else None,
+            report_id=report.id if kind in {"resolved_fix", "before_after"} else None,
+            area_id=area.id if kind == "ward" else None,
+        )
+        for kind in ("civic_card", "monthly", "cleanup", "ward", "resolved_fix", "before_after")
+    }
+    assert all(eligible(db, card) for card in cards.values())
+    participation.state = "rejected"
+    area.active = False
+    report.visibility = "restricted"
+    user.status = "deleted"
+    db.flush()
+    assert not any(eligible(db, card) for card in cards.values())
 
 
 def test_guest_cannot_assign_role(db, clients):
@@ -316,7 +689,9 @@ def test_portrait_survives_linking_and_existing_account_choice_wins(db):
 
 def test_area_detail_uses_public_projection_and_provenance(db, clients):
     visitor, visitor_id = clients()
-    area = db.scalar(select(Area).where(Area.code == "demo-central"))
+    area, dataset = db.execute(
+        select(Area, Dataset).join(Dataset).where(Area.active.is_(True)).limit(1)
+    ).one()
     report = new_report(db, visitor_id)
     report.area_id = area.id
     report.location = point(19.02, 72.84)
@@ -326,8 +701,8 @@ def test_area_detail_uses_public_projection_and_provenance(db, clients):
     assert response.status_code == 200
     body = response.json()
     assert body["id"] == area.id
-    assert body["synthetic"] is True
-    assert body["provenance"]["version"] == "1"
+    assert body["synthetic"] is dataset.synthetic
+    assert body["provenance"]["version"] == dataset.version
     visible = next(item for item in body["reports"] if item["title"] == "Visible area detail test")
     assert visible["area_id"] == area.id
     before = body["statistics"]["total_reports"]

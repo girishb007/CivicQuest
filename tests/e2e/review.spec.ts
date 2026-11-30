@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import {useDemoIdentity, type DemoPersona} from './support/demo-session';
 
 test('local moderator can open the protected review workspace', async ({ browser }) => {
   const context = await browser.newContext({baseURL:'http://localhost:3000'});
@@ -8,12 +9,7 @@ test('local moderator can open the protected review workspace', async ({ browser
   });
   const page = await context.newPage();
   await page.goto('/profile');
-  await expect(page.getByRole('button', {name:'Moderator', exact:true})).toBeVisible();
-  const login = page.waitForResponse(r => r.url().endsWith('/auth/demo/moderator') && r.request().method() === 'POST');
-  const profileReload = page.waitForEvent('load');
-  await page.getByRole('button', {name:'Moderator', exact:true}).click();
-  expect((await login).ok()).toBeTruthy();
-  await profileReload;
+  await useDemoIdentity(page,'moderator');
   await page.goto('/admin');
   await expect(page.locator('main h1')).toBeVisible();
   await expect(page.locator('main').getByRole('alert')).toHaveCount(0);
@@ -26,9 +22,7 @@ test('local admin can manage sourced operational ownership separately from elect
     sessionStorage.setItem('cq_splash_seen', '1');
   });
   await page.goto('/profile');
-  const reload = page.waitForEvent('load');
-  await page.getByRole('button', {name:'Admin', exact:true}).click();
-  await reload;
+  await useDemoIdentity(page,'admin');
   await page.goto('/admin');
   await page.getByRole('tab', {name:'Ownership', exact:true}).click();
   await expect(page.getByRole('heading', {name:'Operational ownership', exact:true})).toBeVisible();
@@ -46,30 +40,38 @@ test('local admin can manage sourced operational ownership separately from elect
 
 test('citizen flags a comment and moderator removes it from public discussion', async ({browser}) => {
   test.setTimeout(90000);
-  async function open(role?:'Maya'|'Moderator') {
+  async function open(role?:DemoPersona) {
     const context=await browser.newContext({baseURL:'http://localhost:3000'});
     await context.addInitScript(()=>{localStorage.setItem('cq_onboarding_complete','1');sessionStorage.setItem('cq_splash_seen','1')});
     const page=await context.newPage();
     await page.goto('/profile');
-    if(role){const loaded=page.waitForEvent('load');await page.getByRole('button',{name:role,exact:true}).click();await loaded;}
+    if(role)await useDemoIdentity(page,role);
     return {context,page};
   }
-  const author=await open('Maya');
+  const author=await open('maya');
   const report=(await author.page.request.get('/api/v1/feed/places').then(response=>response.json())).items[0];
-  const text=`Factual test context ${Date.now()}`;
+  const text=`Factual test context ${Date.now().toString(36)}`;
   await author.page.goto(`/reports/${report.id}`);
   await author.page.getByPlaceholder('Add factual context…').fill(text);
+  const published=author.page.waitForResponse(response=>
+    response.url().endsWith(`/reports/${report.id}/comments`) && response.request().method()==='POST'
+  );
   await author.page.getByRole('button',{name:'Post comment'}).click();
-  await expect(author.page.getByText(text,{exact:true})).toBeVisible();
+  expect((await published).ok()).toBeTruthy();
+  await expect(author.page.locator('.discussion article',{hasText:text})).toBeVisible();
 
   const visitor=await open();
   await visitor.page.goto(`/reports/${report.id}`);
+  const publicComments=await visitor.page.request.get(`/api/v1/reports/${report.id}/comments`);
+  expect(publicComments.ok()).toBeTruthy();
+  expect((await publicComments.json()).items.some((item:{body:string})=>item.body===text)).toBeTruthy();
   const comment=visitor.page.locator('.discussion article',{hasText:text});
+  await expect(comment).toBeVisible();
   await comment.getByRole('button',{name:/Report comment by/}).click();
   await comment.getByLabel('Why should moderators review this comment?').fill('This comment needs a moderator review.');
   await comment.getByRole('button',{name:'Submit comment concern'}).click();
 
-  const reviewer=await open('Moderator');
+  const reviewer=await open('moderator');
   await reviewer.page.goto('/admin');
   await reviewer.page.getByRole('tab',{name:'Reports'}).click();
   const caseCard=reviewer.page.locator('.review-card',{hasText:text});

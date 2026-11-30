@@ -5,5 +5,8 @@ export default defineConfig({
   projects: [
     { name: 'desktop-chrome', use: { ...devices['Desktop Chrome'], channel: 'chrome' } },
     { name: 'mobile-chrome', use: { ...devices['Pixel 7'], channel: 'chrome' } },
+    // Blocking the service worker keeps API route interception deterministic;
+    // offline-shell behavior has its own source-level acceptance coverage.
+    { name: 'mobile-webkit', use: { ...devices['iPhone 13'], serviceWorkers: 'block' } },
   ],
 });

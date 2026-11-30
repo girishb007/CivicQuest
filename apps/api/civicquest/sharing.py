@@ -16,6 +16,40 @@ from .schemas import Share
 router = APIRouter(prefix="/api/v1")
 
 
+def eligible(db, card, user=None):
+    user = user or db.get(User, card.user_id)
+    if not user or not user.handle or user.status != "active":
+        return False
+    if card.kind == "cleanup":
+        participation = db.get(Participation, (card.action_id, card.user_id)) if card.action_id else None
+        if not participation or participation.state != "verified":
+            return False
+    if card.kind == "ward":
+        area = db.get(Area, card.area_id) if card.area_id else None
+        if not area or not area.active or area.area_type != "ward":
+            return False
+    if card.kind in {"resolved_fix", "before_after"}:
+        report = db.get(Report, card.report_id) if card.report_id else None
+        resolution = (
+            db.scalar(
+                select(Resolution).where(
+                    Resolution.report_id == report.id, Resolution.state.in_(["verified", "accepted"])
+                )
+            )
+            if report
+            else None
+        )
+        if not report or report.status != "resolved" or not reports.is_public(report) or not resolution:
+            return False
+    return True
+
+
+def revoke(card):
+    Storage().delete(card.object_key)
+    card.object_key = None
+    card.state = "revoked"
+
+
 @router.post("/share-cards")
 def share(
     body: Share,
@@ -36,7 +70,7 @@ def share(
             resolution = (
                 db.scalar(
                     select(Resolution).where(
-                        Resolution.report_id == report.id, Resolution.state == "accepted"
+                        Resolution.report_id == report.id, Resolution.state.in_(["verified", "accepted"])
                     )
                 )
                 if report
@@ -65,8 +99,8 @@ def share(
 
 def render_card(db, card):
     user = db.get(User, card.user_id)
-    if not user.handle or user.status != "active":
-        card.state = "revoked"
+    if not eligible(db, card, user):
+        revoke(card)
         return
     stats = profile(db, user, True)
     report = db.get(Report, card.report_id) if card.report_id else None
@@ -99,7 +133,7 @@ def render_card(db, card):
     if card.kind in {"resolved_fix", "before_after"} and report:
         resolution = db.scalar(
             select(Resolution).where(
-                Resolution.report_id == report.id, Resolution.state == "accepted"
+                Resolution.report_id == report.id, Resolution.state.in_(["verified", "accepted"])
             )
         )
         before = db.scalar(
@@ -175,6 +209,8 @@ def card_status(cid: str, user=Depends(current_user), db=Depends(get_db, scope="
     c = db.get(ShareCard, cid)
     if not c or c.user_id != user.id:
         fail("NOT_FOUND", "Share card not found", 404)
+    if c.state == "ready" and not eligible(db, c):
+        revoke(c)
     return {
         "id": c.id,
         "state": c.state,
@@ -186,15 +222,9 @@ def card_status(cid: str, user=Depends(current_user), db=Depends(get_db, scope="
 def card_image(cid: str, db=Depends(get_db, scope="function")):
     c = db.get(ShareCard, cid)
     user = db.get(User, c.user_id) if c else None
-    report = db.get(Report, c.report_id) if c and c.report_id else None
-    if (
-        not c
-        or c.state != "ready"
-        or not user
-        or not user.handle
-        or user.status != "active"
-        or (report and (report.status != "resolved" or not reports.is_public(report)))
-    ):
+    if c and c.state == "ready" and not eligible(db, c, user):
+        revoke(c)
+    if not c or c.state != "ready" or not c.object_key:
         fail("NOT_FOUND", "Share card not available", 404)
     return Response(
         Storage().get(c.object_key), media_type="image/png", headers={"Cache-Control": "no-store"}

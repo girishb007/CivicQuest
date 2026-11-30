@@ -94,8 +94,9 @@ def accountability(db, lat, lng, category):
         else None,
         "label": owner.name if owner else "Owner not confirmed",
         "ambiguous": len([a for a in matches if a.area_type == "ward"]) > 1,
-        "representatives": [{"name": r.name, "role": r.role, "party": r.party,
-                             "photo_url": r.photo_url, "source_url": r.source_url,
+        "representatives": [{"id": r.id, "name": r.name, "role": r.role, "party": r.party,
+                             "photo_url": f"/api/v1/representatives/{r.id}/photo" if r.photo_url else None,
+                             "photo_source_url": r.photo_source_url,
                              "source_name": r.source_name, "fetched_at": r.fetched_at} for r in reps],
         "synthetic": any(db.get(Dataset, a.dataset_id).synthetic for a in matches),
     }
@@ -178,10 +179,12 @@ def area_details(db, area_id, user=None):
         "context_note": "Linked areas overlap this boundary; they are not a whole-ward assignment.",
         "representatives": [
             {
+                "id": person.id,
                 "name": person.name,
                 "role": person.role,
                 "party": person.party,
-                "photo_url": person.photo_url,
+                "photo_url": f"/api/v1/representatives/{person.id}/photo" if person.photo_url else None,
+                "photo_source_url": person.photo_source_url,
                 "source_name": person.source_name,
                 "source_id": person.source_id,
                 "fetched_at": person.fetched_at,
@@ -194,6 +197,79 @@ def area_details(db, area_id, user=None):
             for person in representatives
         ],
         "reports": serialize_many(db, recent, user),
+    }
+
+
+def representative_details(db, representative_id, user=None):
+    """Public constituency facts for a current, reviewed representative."""
+    from .reports import serialize_many
+
+    person = db.scalar(select(Representative).where(
+        Representative.id == representative_id, Representative.reviewed.is_(True),
+        *effective(Representative),
+    ))
+    if not person:
+        fail("REPRESENTATIVE_NOT_FOUND", "This representative record is unavailable", 404)
+    area = db.scalar(select(Area).where(Area.id == person.area_id, *current_areas()))
+    if not area:
+        fail("REPRESENTATIVE_AREA_NOT_FOUND", "This representative's area is unavailable", 404)
+    dataset = db.get(Dataset, area.dataset_id)
+    base = area_reports(area)
+    status = dict(db.execute(
+        select(Report.status, func.count()).where(*base).group_by(Report.status)
+    ).all())
+    categories = dict(db.execute(
+        select(Category.name, func.count()).join(Report, Report.category == Category.code)
+        .where(*base).group_by(Category.name).order_by(func.count().desc(), Category.name)
+    ).all())
+    overlaps = list(db.scalars(select(Area).where(
+        *current_areas(), Area.id != area.id,
+        Area.area_type.in_(["ward", "assembly_constituency", "parliamentary_constituency"]),
+        func.ST_Relate(Area.boundary, area.boundary, "T********"),
+    ).order_by(Area.area_type, Area.name, Area.id)))
+    rows = list(db.scalars(
+        select(Report).where(*base).order_by(Report.created_at.desc(), Report.id).limit(50)
+    ))
+    total = sum(status.values())
+    return {
+        "id": person.id,
+        "name": person.name,
+        "role": person.role,
+        "party": person.party,
+        "photo_url": f"/api/v1/representatives/{person.id}/photo" if person.photo_url else None,
+        "photo_source_url": person.photo_source_url,
+        "source_name": person.source_name,
+        "source_url": person.source_url,
+        "fetched_at": person.fetched_at,
+        "effective_from": person.effective_from,
+        "effective_to": person.effective_to,
+        "area": {"id": area.id, "code": area.code, "name": area.name,
+                 "area_type": area.area_type},
+        "statistics": {
+            "total_reports": total,
+            "active": sum(count for state, count in status.items() if state != "resolved"),
+            "resolved": status.get("resolved", 0),
+            "resolution_rate": round(status.get("resolved", 0) / total, 4) if total else None,
+            "by_status": status,
+            "by_category": categories,
+            "counting_method": "Public report coordinates covered by the current constituency boundary",
+        },
+        "wards": [{"id": item.id, "code": item.code, "name": item.name}
+                  for item in overlaps if item.area_type == "ward"],
+        "constituencies": [
+            {"id": item.id, "code": item.code, "name": item.name,
+             "area_type": item.area_type}
+            for item in overlaps
+            if (area.area_type == "parliamentary_constituency"
+                and item.area_type == "assembly_constituency")
+            or (area.area_type == "assembly_constituency"
+                and item.area_type == "parliamentary_constituency")
+        ],
+        "reports": serialize_many(db, rows, user),
+        "provenance": {"dataset": dataset.name, "version": dataset.version,
+                       "source_url": dataset.source_url, "license": dataset.license,
+                       "reviewed": dataset.reviewed},
+        "context_note": "Ward and constituency boundaries overlap spatially; this is not an operational chain.",
     }
 
 

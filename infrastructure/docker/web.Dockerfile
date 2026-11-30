@@ -10,6 +10,7 @@ RUN pnpm --filter @civicquest/web build
 FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000
+RUN corepack disable && rm -rf /usr/local/lib/node_modules/npm
 COPY --from=build --chown=node:node /app/apps/web/.next/standalone ./
 COPY --from=build --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
 COPY --from=build --chown=node:node /app/apps/web/public ./apps/web/public

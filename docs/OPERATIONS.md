@@ -2,7 +2,7 @@
 
 ## Local startup
 
-The container stack is defined in `docker-compose.yml`: `docker compose up --build` runs migrations, synthetic seeding, API, worker, and web. Docker/Compose execution is not yet validated on this machine due disk limitations. The website uses `http://localhost:3000`; keep that exact origin in CQ_ORIGIN for cookie/CSRF checks.
+The container stack is defined in `docker-compose.yml`: `docker compose up --build` runs PostGIS, Redis, persistent ElasticMQ, migrations, synthetic seeding, API, worker, and the production web image. This full stack is validated locally. The website uses `http://localhost:3000`; keep that exact origin in CQ_ORIGIN for cookie/CSRF checks.
 
 For an existing isolated native PostGIS database, install the locked Python environment (`uv sync --frozen --extra dev`), run `uv run alembic upgrade head`, then `uv run civicquest seed`. Start `uv run uvicorn civicquest.main:app --host 127.0.0.1 --port 8000`, `CQ_QUEUE_MODE=database uv run civicquest worker`, and `pnpm dev`. Database worker mode is a clearly local alternative, not evidence of SQS delivery correctness. Redis is required in live environments; local/test mode tolerates an absent Redis instance.
 
@@ -27,7 +27,7 @@ Restore refuses nonempty databases/media directories and checksum mismatches. Ne
 
 ## Data deletion and retention
 
-DELETE `/api/v1/account` requires the current session and CSRF token, removes public access to reports/cards, clears email/handle/linked identities/push endpoints, and revokes sessions. Private civic/audit source records remain for the documented retention period. The operator `civicquest retention` command deletes originals for closed report cases after the configured 30-day default; filesystem and S3 deletes are retryable. Audit/history purge policy, Action/resolution-media retention, and security-log retention approval remain release prerequisites.
+DELETE `/api/v1/account` requires the current session and CSRF token, removes public access to reports/cards, clears email/handle/linked identities/push endpoints, and revokes sessions. Private civic/audit source records remain for the documented retention period. The operator `civicquest retention` command deletes due private originals and safety samples for closed report, resolution, Action and Catch cases after the configured default; filesystem and S3 deletes are retryable. Public-policy approval remains a launch prerequisite.
 
 ## Reference refresh
 

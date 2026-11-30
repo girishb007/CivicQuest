@@ -1,7 +1,10 @@
 import base64
 import json
+import logging
 import secrets
 from datetime import timedelta
+from functools import lru_cache
+from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
 import httpx
@@ -12,7 +15,7 @@ from fastapi.responses import RedirectResponse
 from geoalchemy2 import Geometry
 from sqlalchemy import cast, delete, func, select
 
-from . import attention, geo, progress, reports, schemas
+from . import attention, geo, leaderboards, progress, reports, schemas
 from .auth import current_user, new_session, optional_user, registered
 from .common import audit, digest, enqueue, fail, mutation, user_ids
 from .config import settings
@@ -33,6 +36,7 @@ from .models import (
     PushSubscription,
     QuestProgress,
     Report,
+    Representative,
     Session,
     User,
     Verification,
@@ -41,6 +45,61 @@ from .models import (
 )
 
 router = APIRouter(prefix="/api/v1")
+log = logging.getLogger("civicquest.oauth")
+
+
+@lru_cache(maxsize=1)
+def locality_gazetteer():
+    """Load the reviewed offline supplement used when live geocoding is unavailable."""
+    path = Path(__file__).with_name("data") / "mmr-localities.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def place_rank(item, query):
+    """Exact and prefix matches must beat a loose substring match."""
+    needle = " ".join(query.casefold().split())
+    names = [str(item.get("name", "")), str(item.get("pincode", "")), *item.get("aliases", [])]
+    normalized = [" ".join(name.casefold().split()) for name in names if name]
+    if needle in normalized:
+        return 0
+    if any(name.startswith(needle) for name in normalized):
+        return 1
+    if any(any(word.startswith(needle) for word in name.split()) for name in normalized):
+        return 2
+    return 3
+
+
+def google_auth_redirect(result: str) -> RedirectResponse:
+    """Return OAuth browser outcomes to the app without reflecting provider text."""
+    return RedirectResponse(f"/profile?google_auth={quote(result, safe='')}", status_code=303)
+
+
+@router.get("/representatives/{representative_id}/photo")
+def representative_photo(representative_id: str, db=Depends(get_db, scope="function")):
+    """Relay only the portrait URL attached to a reviewed civic reference record."""
+    person = db.get(Representative, representative_id)
+    if not person or not person.reviewed or not person.photo_url:
+        fail("REPRESENTATIVE_PHOTO_NOT_FOUND", "This reviewed portrait is unavailable", 404)
+    parsed = urlparse(person.photo_url)
+    if parsed.scheme != "https" or parsed.hostname not in {"sansad.in", "prsindia.org"}:
+        fail("REPRESENTATIVE_PHOTO_SOURCE_BLOCKED", "This portrait source is not approved", 403)
+    try:
+        upstream = httpx.get(person.photo_url, timeout=8, follow_redirects=False)
+        content_type = upstream.headers.get("content-type", "").split(";")[0]
+        if upstream.status_code != 200 or content_type not in {"image/jpeg", "image/png", "image/webp"}:
+            fail("REPRESENTATIVE_PHOTO_UNAVAILABLE", "The official portrait source is unavailable", 502)
+        if len(upstream.content) > 2 * 1024 * 1024:
+            fail("REPRESENTATIVE_PHOTO_TOO_LARGE", "The official portrait exceeds the safe limit", 502)
+    except httpx.HTTPError:
+        fail("REPRESENTATIVE_PHOTO_UNAVAILABLE", "The official portrait source is unavailable", 502)
+    return Response(upstream.content, media_type=content_type,
+                    headers={"Cache-Control": "public, max-age=21600", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/representatives/{representative_id}")
+def representative_detail(representative_id: str, user=Depends(optional_user),
+                          db=Depends(get_db, scope="function")):
+    return geo.representative_details(db, representative_id, user)
 
 
 @router.get("/config")
@@ -56,7 +115,7 @@ def config(db=Depends(get_db, scope="function")):
         "google_enabled": google_ready,
         "google": {
             "enabled": google_ready,
-            "callback_url": s.origin + "/api/v1/auth/google/callback",
+            "callback_url": s.google_callback_url,
         },
         "push_public_key": s.vapid_public_key,
         "categories": [
@@ -145,7 +204,7 @@ def google_start(request: Request, user=Depends(current_user), db=Depends(get_db
     challenge = base64.urlsafe_b64encode(bytes.fromhex(digest(verifier))).rstrip(b"=").decode()
     params = {
         "client_id": cfg.google_client_id,
-        "redirect_uri": cfg.origin + "/api/v1/auth/google/callback",
+        "redirect_uri": cfg.google_callback_url,
         "response_type": "code",
         "scope": "openid email profile",
         "state": state,
@@ -158,9 +217,20 @@ def google_start(request: Request, user=Depends(current_user), db=Depends(get_db
 
 @router.get("/auth/google/callback")
 def google_callback(
-    state: str, code: str, request: Request, user=Depends(current_user), db=Depends(get_db, scope="function")
+    request: Request,
+    state: str | None = None,
+    code: str | None = None,
+    error: str | None = None,
+    user=Depends(optional_user),
+    db=Depends(get_db, scope="function"),
 ):
     cfg = settings()
+    if not cfg.google_client_id or not cfg.google_client_secret:
+        return google_auth_redirect("not_configured")
+    if not user or not request.state.session:
+        return google_auth_redirect("session_expired")
+    if not state:
+        return google_auth_redirect("invalid_state")
     stored = db.scalar(
         select(OAuthState)
         .where(
@@ -172,34 +242,56 @@ def google_callback(
         .with_for_update()
     )
     if not stored:
-        fail("INVALID_AUTH_STATE", "Restart Google sign-in", 400)
+        return google_auth_redirect("invalid_state")
     stored.consumed = True
-    with OAuth2Client(
-        cfg.google_client_id,
-        cfg.google_client_secret,
-        redirect_uri=cfg.origin + "/api/v1/auth/google/callback",
-        timeout=10,
-    ) as client:
-        token = client.fetch_token(
-            "https://oauth2.googleapis.com/token", code=code, code_verifier=stored.verifier
+    # A state is single-use even when the user cancels or the provider fails.
+    db.flush()
+    if error:
+        return google_auth_redirect("cancelled" if error == "access_denied" else "provider_error")
+    if not code:
+        return google_auth_redirect("invalid_response")
+    try:
+        with OAuth2Client(
+            cfg.google_client_id,
+            cfg.google_client_secret,
+            redirect_uri=cfg.google_callback_url,
+            timeout=10,
+        ) as client:
+            token = client.fetch_token(
+                "https://oauth2.googleapis.com/token", code=code, code_verifier=stored.verifier
+            )
+        if not token.get("id_token"):
+            return google_auth_redirect("invalid_response")
+        key_response = httpx.get("https://www.googleapis.com/oauth2/v3/certs", timeout=10)
+        key_response.raise_for_status()
+        claims = JsonWebToken(["RS256"]).decode(
+            token["id_token"],
+            key_response.json(),
+            claims_options={
+                "iss": {
+                    "essential": True,
+                    "values": ["https://accounts.google.com", "accounts.google.com"],
+                },
+                "aud": {"essential": True, "value": cfg.google_client_id},
+                "exp": {"essential": True},
+                "nonce": {"essential": True, "value": stored.nonce},
+            },
         )
-    keys = httpx.get("https://www.googleapis.com/oauth2/v3/certs", timeout=10).json()
-    claims = JsonWebToken(["RS256"]).decode(
-        token["id_token"],
-        keys,
-        claims_options={
-            "iss": {"essential": True, "values": ["https://accounts.google.com", "accounts.google.com"]},
-            "aud": {"essential": True, "value": cfg.google_client_id},
-            "exp": {"essential": True},
-            "nonce": {"essential": True, "value": stored.nonce},
-        },
-    )
-    claims.validate(leeway=30)
+        claims.validate(leeway=30)
+    except Exception as exc:
+        log.warning(
+            "google_oauth_provider_failure request_id=%s error_type=%s",
+            getattr(request.state, "request_id", ""),
+            type(exc).__name__,
+        )
+        return google_auth_redirect("provider_unavailable")
+    if not claims.get("sub"):
+        return google_auth_redirect("invalid_response")
     if not claims.get("email_verified"):
-        fail("EMAIL_NOT_VERIFIED", "Use a verified Google account")
+        return google_auth_redirect("email_unverified")
     target = link_identity(db, user, "google", claims["sub"], claims.get("email"), claims.get("name"))
     request.state.session.revoked = True
-    response = RedirectResponse("/profile", status_code=303)
+    response = google_auth_redirect("connected")
     new_session(db, target, response)
     return response
 
@@ -259,52 +351,114 @@ def area_detail(area_id: str, user=Depends(optional_user), db=Depends(get_db, sc
 def search_places(q: str = "", db=Depends(get_db, scope="function")):
     if len(q) > 100:
         fail("QUERY_TOO_LONG", "Use a shorter search")
-    if settings().maptiler_key and q:
-        response = httpx.get(
-            "https://api.maptiler.com/geocoding/" + quote(q, safe="") + ".json",
-            params={"key": settings().maptiler_key, "bbox": "72.75,18.85,73.05,19.35", "limit": 6},
-            timeout=5,
-        )
-        response.raise_for_status()
-        return {
-            "items": [
-                {
-                    "name": f.get("place_name", f.get("text", "Mumbai")),
-                    "lng": f["center"][0],
-                    "lat": f["center"][1],
-                }
-                for f in response.json()["features"]
-            ]
-        }
+    query = " ".join(q.split())
+    if not query:
+        return {"items": []}
     postal = db.execute(
         select(PostalPlace, func.ST_Y(cast(PostalPlace.location, Geometry("POINT", srid=4326))),
                func.ST_X(cast(PostalPlace.location, Geometry("POINT", srid=4326))))
         .where(PostalPlace.active.is_(True),
-               (PostalPlace.pincode == q.strip()) | PostalPlace.office_name.ilike("%" + q + "%"))
-        .order_by(PostalPlace.pincode, PostalPlace.office_name).limit(10)
-    ) if q.strip() else []
+               (PostalPlace.pincode == query) | PostalPlace.office_name.icontains(query, autoescape=True))
+        .order_by(PostalPlace.pincode, PostalPlace.office_name).limit(30)
+    )
     postal_items = [{"id": place.id, "name": f"{place.pincode} · {place.office_name}",
                      "pincode": place.pincode, "area_type": "postal_place", "lat": lat, "lng": lng,
-                     "demo": False, "source_url": place.source_url} for place, lat, lng in postal]
+                     "demo": False, "coverage": "bmc", "coverage_label": "Within BMC coverage",
+                     "suggested_zoom": 14, "source_name": "Department of Posts",
+                     "source_url": place.source_url, "aliases": [place.office_name]}
+                    for place, lat, lng in postal]
     rows = db.execute(
         select(Area, func.ST_Y(func.ST_Centroid(Area.boundary)), func.ST_X(func.ST_Centroid(Area.boundary)))
-        .where(*geo.current_areas(), Area.name.ilike("%" + q + "%"))
+        .where(*geo.current_areas(), Area.name.icontains(query, autoescape=True))
         .order_by(Area.name, Area.id)
-        .limit(10)
+        .limit(30)
     )
-    area_items = [{"id": a.id, "name": a.name, "area_type": a.area_type,
-                       "lat": lat, "lng": lng, "demo": db.get(Dataset, a.dataset_id).synthetic}
+    area_items = [{"id": a.id, "name": "Mumbai" if a.area_type == "city" and a.name == "Greater Mumbai (BMC)" else a.name,
+                       "aliases": [a.name], "area_type": a.area_type,
+                       "lat": lat, "lng": lng, "demo": db.get(Dataset, a.dataset_id).synthetic,
+                       "coverage": "bmc", "coverage_label": "Within BMC coverage",
+                       "suggested_zoom": 10.5 if a.area_type == "city" else 12 if a.area_type == "ward" else 11}
                       for a, lat, lng in rows]
-    return {"items": (postal_items + area_items)[:10]}
+    gazetteer = locality_gazetteer()
+    locality_items = []
+    for place in gazetteer["items"]:
+        searchable = " ".join([place["name"], *place.get("aliases", [])]).casefold()
+        if query.casefold() not in searchable:
+            continue
+        locality_items.append({
+            "id": f"osm-{place['osm_type']}-{place['osm_id']}", "name": place["name"],
+            "area_type": "locality", "lat": place["lat"], "lng": place["lng"],
+            "pincode": place.get("pincode"), "city": place.get("city"),
+            "district": place.get("district"), "bbox": place.get("bbox"), "suggested_zoom": 13.5,
+            "coverage": "outside_bmc", "coverage_label": "Outside current BMC coverage",
+            "source_name": gazetteer["source_name"], "source_url": place["source_url"],
+            "source_version": gazetteer["version"], "demo": False,
+            "aliases": place.get("aliases", []),
+        })
+
+    provider_items = []
+    if settings().maptiler_key:
+        try:
+            response = httpx.get(
+                "https://api.maptiler.com/geocoding/" + quote(query, safe="") + ".json",
+                params={"key": settings().maptiler_key, "bbox": "72.70,18.80,73.25,19.40",
+                        "limit": 8, "autocomplete": "true"},
+                timeout=5,
+            )
+            response.raise_for_status()
+            for feature in response.json().get("features", []):
+                lng, lat = feature["center"]
+                in_bmc = bool(db.scalar(select(Area.id).where(
+                    *geo.current_areas(), Area.area_type == "city",
+                    func.ST_Covers(Area.boundary, geo.point(lat, lng)),
+                ).limit(1)))
+                provider_items.append({
+                    "id": "maptiler-" + str(feature.get("id", f"{lat}-{lng}")),
+                    "name": feature.get("place_name", feature.get("text", "Mumbai")),
+                    "area_type": "geocoder_result", "lng": lng, "lat": lat,
+                    "bbox": feature.get("bbox"), "suggested_zoom": 13,
+                    "coverage": "bmc" if in_bmc else "outside_bmc",
+                    "coverage_label": "Within BMC coverage" if in_bmc else "Outside current BMC coverage",
+                    "source_name": "MapTiler geocoding", "source_url": "https://www.maptiler.com/",
+                    "demo": False,
+                })
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            log.warning("MapTiler place search failed; returning reviewed local results", exc_info=True)
+
+    candidates = postal_items + area_items + locality_items + provider_items
+    type_rank = {"ward": 0, "assembly_constituency": 0, "parliamentary_constituency": 0,
+                 "city": -1, "locality": 1, "postal_place": 2, "geocoder_result": 3}
+    candidates.sort(key=lambda item: (place_rank(item, query), type_rank.get(item["area_type"], 4),
+                                      item["name"].casefold(), item["id"]))
+    unique = []
+    seen = set()
+    for item in candidates:
+        key = (item["name"].casefold(), round(float(item["lat"]), 5), round(float(item["lng"]), 5))
+        if key not in seen:
+            seen.add(key)
+            item.pop("aliases", None)
+            unique.append(item)
+        if len(unique) == 10:
+            break
+    return {"items": unique}
 
 
-def report_page(db, user, kind=None, cursor=None, limit=24, area_id=None):
+def report_page(db, user, kind=None, cursor=None, limit=24, area_id=None,
+                lat: float | None = None, lng: float | None = None,
+                radius_km: int | None = None):
     limit = max(1, min(limit, 100))
     query = select(Report).where(*reports.public_filter())
     if kind:
         query = query.where(Report.report_type == kind)
     if area_id:
         query = query.where(Report.area_id == area_id)
+    if any(value is not None for value in (lat, lng, radius_km)):
+        if lat is None or lng is None or radius_km is None:
+            fail("INVALID_DISTANCE_FILTER", "Latitude, longitude and range are required together")
+        schemas.Point(lat=lat, lng=lng)
+        if radius_km not in {15, 50, 100}:
+            fail("INVALID_DISTANCE_FILTER", "Choose a 15, 50 or 100 km range")
+        query = query.where(func.ST_DWithin(Report.location, geo.point(lat, lng), radius_km * 1000))
     if cursor:
         try:
             timestamp, rid = json.loads(base64.urlsafe_b64decode(cursor.encode()))
@@ -331,6 +485,9 @@ def feed(
     cursor: str | None = None,
     area_id: str | None = None,
     limit: int = 24,
+    lat: float | None = None,
+    lng: float | None = None,
+    radius_km: int | None = None,
     user=Depends(optional_user),
     db=Depends(get_db, scope="function"),
 ):
@@ -343,6 +500,9 @@ def feed(
         cursor,
         limit,
         area_id,
+        lat,
+        lng,
+        radius_km,
     )
 
 
@@ -502,6 +662,9 @@ async def upload_file(
         or not secrets.compare_digest(digest(token), m.upload_token_hash)
     ):
         fail("INVALID_UPLOAD", "Upload is expired or unauthorized", 403)
+    supplied_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if supplied_type != m.content_type:
+        fail("UPLOAD_TYPE_MISMATCH", "Upload content type does not match its authorization", 415)
     data = bytearray()
     async for part in request.stream():
         data.extend(part)
@@ -723,6 +886,20 @@ def set_portrait(body: schemas.Portrait, user=Depends(current_user), db=Depends(
     return progress.profile(db, user)
 
 
+@router.put("/profiles/me/home-area")
+def set_home_area(
+    body: schemas.HomeArea,
+    user=Depends(registered),
+    db=Depends(get_db, scope="function"),
+):
+    area = db.get(Area, body.area_id)
+    if not area or not area.active or area.area_type != "ward":
+        fail("WARD_NOT_FOUND", "Choose an active BMC administrative ward", 404)
+    user.home_area_id = area.id
+    audit(db, user.id, "user", user.id, "home_ward_updated", after={"area_id": area.id})
+    return {"area_id": area.id, "name": area.name}
+
+
 @router.get("/profiles/{handle}")
 def public_profile(handle: str, db=Depends(get_db, scope="function")):
     user = db.scalar(
@@ -741,21 +918,27 @@ def leaderboard(
         fail("INVALID_SCOPE", "Choose Mumbai or local, month or all")
     if scope == "local" and not area_id:
         fail("AREA_REQUIRED", "Choose an administrative ward")
-    query = select(User).where(
-        User.status == "active", User.identity_type == "registered", User.handle.is_not(None)
-    )
     if scope == "local":
-        query = query.where(User.home_area_id == area_id)
-    entries = []
-    for u in db.scalars(query):
-        xp = select(func.coalesce(func.sum(XPEvent.points), 0)).where(XPEvent.user_id.in_(user_ids(db, u.id)))
-        if period == "month":
-            xp = xp.where(
-                XPEvent.local_date >= now().astimezone(progress.TZ).date().replace(day=1).isoformat()
-            )
-        entries.append({"handle": u.handle, "display_name": u.display_name, "xp": db.scalar(xp)})
-    entries.sort(key=lambda e: (-e["xp"], e["handle"]))
-    return {"items": [{**e, "rank": i + 1} for i, e in enumerate(entries[:100])], "period": period}
+        area = db.get(Area, area_id)
+        if not area or not area.active or area.area_type != "ward":
+            fail("WARD_NOT_FOUND", "Choose an active administrative ward", 404)
+    snapshot = leaderboards.latest(db, area_id if scope == "local" else None, period)
+    if snapshot:
+        items = leaderboards.safe_entries(db, snapshot)
+        generated_at = snapshot.created_at.isoformat()
+        source = "snapshot"
+    else:
+        items = leaderboards.calculate(db, area_id if scope == "local" else None, period)
+        generated_at = now().isoformat()
+        source = "live"
+    return {
+        "items": items,
+        "period": period,
+        "scope": scope,
+        "area_id": area_id if scope == "local" else None,
+        "generated_at": generated_at,
+        "source": source,
+    }
 
 
 @router.get("/civicdex")
@@ -825,6 +1008,10 @@ def save_notification_preferences(
             "push": user.notify_push,
         },
     )
+    # The browser may reload immediately after this response. Commit before
+    # returning so the following GET cannot race the dependency finalizer.
+    db.commit()
+    db.refresh(user)
     return notification_preferences(user)
 
 

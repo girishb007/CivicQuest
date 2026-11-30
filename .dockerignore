@@ -2,9 +2,17 @@
 .venv
 .local
 .cache
+.DS_Store
+**/.DS_Store
 **/node_modules
 **/.next
 **/__pycache__
+test-results
+tests
+docs
+openspec
+screenshots
+CivicQuest Screen Mockup
 .env
 .env.*
 *.pdf

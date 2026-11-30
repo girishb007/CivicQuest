@@ -1,11 +1,28 @@
+import io
 from datetime import timedelta
 
 import pytest
 from civicquest import reports
 from civicquest.db import now
 from civicquest.geo import point
+from civicquest.media import decode
 from civicquest.models import Category, Media, ModerationCase, Report, User, XPEvent
+from PIL import Image
 from sqlalchemy import func, select
+
+
+def test_large_dimension_mobile_heic_decodes_to_safe_jpeg():
+    gradient = Image.linear_gradient("L").resize((4032, 3024))
+    source = Image.merge("RGB", (gradient, gradient.transpose(Image.Transpose.FLIP_TOP_BOTTOM), gradient))
+    encoded = io.BytesIO()
+    source.save(encoded, format="HEIF", quality=70)
+    raw = encoded.getvalue()
+    assert len(raw) < 20 * 1024 * 1024
+    clean, phash = decode(raw, "image/heic")
+    with Image.open(io.BytesIO(clean)) as derivative:
+        assert derivative.format == "JPEG"
+        assert max(derivative.size) == 1600
+    assert len(phash) == 16
 
 
 @pytest.mark.parametrize(

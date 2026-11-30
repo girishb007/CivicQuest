@@ -4,7 +4,7 @@
 
 CivicQuest is an open-source, mobile-first civic participation platform for India. It turns civic discovery, reporting, verification, and community action into a measurable experience with Civic XP, profiles, quests, and impact sharing.
 
-The project is currently in the product vision and design-validation stage. This repository is the public home for the product direction, design references, decisions, and future implementation work.
+The repository now contains a locally runnable V1 release candidate: a Next.js mobile PWA, FastAPI API/worker, PostgreSQL/PostGIS, Redis, persistent ElasticMQ, media processing, tests and AWS deployment configuration.
 
 ## Product vision
 
@@ -22,9 +22,18 @@ The concept has three participation areas:
 
 The guiding principle is: **reporting matters, fixing matters more**.
 
+## Run locally
+
+```sh
+cp .env.example .env
+docker compose up --build
+```
+
+Open [http://localhost:3000](http://localhost:3000). Local Compose uses synthetic fixtures and local adapters. Google, MapTiler, Bedrock, push delivery and AWS require operator-owned credentials and separate live validation.
+
 ## Current status
 
-This is a design-first product repository. There is no production application or local development stack yet.
+The full local stack, migrations, seed, worker delivery, queue persistence, media processing, backup/restore, container scans and automated backend/browser journeys have passed. Physical Android/iPhone acceptance, live Google OAuth, reviewed cloud deployment and dataset-policy approval remain launch gates. See [remaining work](docs/REMAINING_WORK.md) and the [release checklist](docs/RELEASE_CHECKLIST.md).
 
 - Product vision hub: [CivicQuest Product Vision Hub](https://girishbisane8668.atlassian.net/wiki/spaces/~635304b6fc0cc7a600add921/pages/393217/CivicQuest+Product+Vision+Hub)
 - Product vision slides: [CivicQuest Product Vision PDF](CivicQuest_Product_Vision.pdf)
@@ -39,11 +48,14 @@ This is a design-first product repository. There is no production application or
 | Path | Purpose |
 | --- | --- |
 | `CivicQuest_Project_Vision.md` | Product brief, user journeys, feature ideas, data model, and open decisions |
-| `CONTRIBUTING.md` | How to propose changes and contribute |
+| `docs/CONTRIBUTOR_GUIDE.md` | Local setup, architecture rules and validation |
+| `docs/MODERATOR_GUIDE.md` | Evidence, escalation, resolution and appeal review |
+| `docs/ADMIN_GUIDE.md` | Actions, accountability data, groups and operations |
+| `docs/RELEASE_CHECKLIST.md` | Passed local gates and remaining launch prerequisites |
 | `SECURITY.md` | How to report security, privacy, or abuse concerns |
 | `.github/` | Issue forms and pull request guidance |
 
-As the project evolves, implementation documentation can be added under `docs/` and code under an agreed application structure.
+Implementation status and operating instructions live under `docs/`.
 
 ## Contributing
 

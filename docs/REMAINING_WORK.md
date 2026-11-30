@@ -1,8 +1,23 @@
 # Remaining work before V1 acceptance
 
+> Current consolidated audit: [V1 readiness — 26 September 2026](V1_READINESS_2026-09-26.md). Older dated sections below retain historical evidence.
+
 Do not mark CQ-00–CQ-14 collectively complete from the current intermediate validation.
 
-## Active three-phase checklist — 13 September 2026
+## Active three-phase checklist — 25 September 2026
+
+### Sourced Mumbai showcase and accountability audit — 20 September 2026
+
+- [x] Add three idempotent local showcase reports using openly licensed archival Mumbai photographs with checksums, creator, capture date, license and source links.
+- [x] Use real Mumbai coordinates while labeling source-GPS versus approximate/contextual placement; keep showcase citizen identities explicitly fictional.
+- [x] Resolve every showcase report through reviewed ward geometry, category-specific BMC ownership, current MLA and current MP records.
+- [x] Add reviewed PRS portrait enrichment for all 36 Mumbai MLAs while retaining Maharashtra CEO/ECI results as the officeholder source; retain Digital Sansad as the source for the six MPs and portraits.
+- [x] Show the operational BMC owner separately from the MLA/MP context on mobile report detail, including names, parties, portraits and source links.
+- [x] Keep archival showcase reports unverified, reward-free and visibly labeled; do not create fake BMC complaint IDs or present old photographs as current evidence.
+- [x] Expand the local public feed to ten sourced Mumbai waste reports and keep generated synthetic fixtures private.
+- [x] Replace the large archive explanation card with a compact creator/year/license/source credit.
+- [x] Simplify ward accountability into one “Who handles what?” hierarchy with operational teams followed by ward help-desk actions.
+- [x] Add deep-linkable MLA/MP pages with constituency report totals, active/resolved statistics, category counts, public report lists, overlapping wards and related electoral boundaries.
 
 ### Phase 1 — mobile foundation and reporting loop
 
@@ -10,11 +25,13 @@ Do not mark CQ-00–CQ-14 collectively complete from the current intermediate va
 - [x] Explore map/list with factual counters, severity/status controls, clusters, ward/report sheets and Capture action.
 - [x] Human report IDs, public-code routes, severity migration, milestones and 15/25/50 reward rules.
 - [x] Mobile Place Capture, pending-XP confirmation, Feed and report detail.
-- [ ] Complete viewport/filter/scroll restoration coverage across every map drill-down and browser back path.
-- [ ] Complete upload recovery across browser reload, expired authorization and large mobile HEIC fixtures.
+- [x] Put the Feed distance control in a compact 15/50/100 km dropdown at the right end of All/Active/Resolved; keep Mumbai-centre fallback and optional current-location filtering.
+- [x] Complete viewport/filter/scroll restoration across map/list switching, report/area sheets, full-detail drill-down and browser-back paths.
+- [x] Complete upload recovery across browser reload, expired authorization and large mobile HEIC fixtures, with 24-hour private on-device draft evidence and automatic authorization renewal.
 - [x] Replace the partial demo extent with 24 BMC administrative wards, a derived Greater Mumbai coverage polygon, 36 Assembly constituencies and six Parliamentary constituencies; retain provenance on every layer.
 - [x] Add reviewed India Post Mumbai City/Suburban post-office points for 89 pincodes; multiple offices remain selectable and each point resolves spatially instead of assigning a ward/representative by postal-code join.
 - [x] Show the selected postal office's spatially resolved ward/Assembly/Parliamentary context and explicit shared-boundary ambiguity copy.
+- [x] Add ranked partial-name autocomplete and reliable map zoom for wards, neighbourhoods and postal points. Mumbai coverage uses 230 reviewed India Post points plus administrative/electoral area names. A small reviewed OpenStreetMap supplement covers the requested Dombivli East/West provider gap; those results are clearly labeled outside current BMC reporting/accountability coverage.
 - [x] Add a failure-safe monthly India Post refresh task; production schedule remains disabled until the deployment network and operator review are ready.
 
 ### Phase 2 — trust, accountability and community
@@ -25,30 +42,33 @@ Do not mark CQ-00–CQ-14 collectively complete from the current intermediate va
 - [x] Mobile moderator handoff, report, resolution and appeal queues.
 - [x] Reviewed officer and Community Group contracts and citizen directory presentation.
 - [x] Live Catch session and UI, photo/video pipeline, profile wall and zero-XP isolation.
-- [ ] Complete comment abuse/removal controls and the full trust browser journey.
+- [x] Complete comment abuse/removal browser acceptance across independent citizen, guest and moderator sessions, including public removal and audit-backed moderation.
 - [x] Add reviewed officer context and sourced Call/WhatsApp/Email/official actions to mobile area pages.
 - [x] Import current official BMC ward-office board lines and valid control-room contacts for all 24 administrative wards.
 - [x] Import dated current Mumbai MLA records from the Maharashtra CEO/ECI 2024 Gazette and sitting Mumbai MPs from Digital Sansad; show party, role, source and check date.
 - [x] Add audited category/effective-date operational ownership rule APIs, overlap protection, public ward presentation, and officer/rule admin create/update/expiry controls.
-- [ ] Populate category ownership only where current official BMC material establishes the responsible ward/central unit for that asset; roads, drains and streetlights can cross ward/central or utility responsibility and must not be blanket-assigned.
+- [x] Populate 48 reviewed ward/category ownership rules where official BMC material is conclusive: ward SWM for waste and Assistant Engineer Water Works for water. Roads, drainage, lighting and Other remain “Owner not confirmed” until asset-level jurisdiction is known.
 - [x] Complete Community Group edit/deactivation, inactive-record admin visibility and 90-day provenance review-due presentation.
-- [ ] Add video safety decision, native FFmpeg path, Catch retry/removal/moderation UI and physical phone checks.
+- [x] Add fail-closed photo/video safety decisions, private three-frame video review evidence, Docker/native FFmpeg setup, in-tab retry, author removal and moderator Catch review UI.
 
 ### Phase 3 — progress, Actions, sharing and acceptance
 
 - [x] Combined Quest Log, shared ward goals, Actions, My Reports and Groups.
 - [x] Twelve versioned badges and mobile/public Civic Cards.
 - [x] Mobile Action create/edit/cancel controls and camera-oriented before/after inputs.
-- [ ] Complete participant history and Action check-in/proof/reversal browser journey.
-- [ ] Finish ward leaderboard selectors and stored snapshot presentation.
+- [x] Complete timestamped participant history and the Action join, geofenced check-in, before/after proof, admin approval and compensating-reversal browser journey.
+- [x] Finish Mumbai/BMC ward and month/all-time leaderboard selectors, stored snapshot rebuilds, generation-time presentation and delivery-time public-profile filtering.
 - [x] Implement personal Civic Card, resolved-fix and public-derivative before/after share variants with delivery-time restriction checks.
 - [x] Add the Help Fix My Ward entry point using factual ward outcomes rather than community XP.
-- [ ] Finish browser share/download and revocation acceptance for all variants.
+- [x] Finish browser file-share, WhatsApp, copy, download and revoked-source fallback acceptance; recheck personal/monthly, ward, Action, resolved-fix and before/after eligibility at delivery.
 - [x] Add persisted report-update, Action-reminder and linked-account push preferences.
-- [ ] Add reminder schedules, PWA PNG/apple icons and live push fallback acceptance.
-- [ ] Complete Catch/report/resolution/Action media retention and scheduled maintenance.
-- [ ] Run full Chromium/WebKit, security, authenticated write/video load, backup/restore and rebuild acceptance.
-- [ ] Run Docker Compose/ElasticMQ/Moto/image scan gates and finish contributor/moderator/admin/release guides.
+- [x] Add hourly preference-aware 24-hour/2-hour Action reminders, PWA 192/512 PNG and Apple icons, shell-only service-worker caching and unsupported/unconfigured push inbox fallback acceptance.
+- [x] Complete daily Catch/report/resolution/Action private-original retention after case closure, including private video safety samples while preserving eligible public derivatives.
+- [x] Run the automated desktop/mobile Chromium and mobile WebKit regression matrix; retain the physical-phone gate below for real camera, share and Safari behavior.
+- [x] Run an isolated native database/media backup, checksum verification, restore and projection rebuild; restored counts matched 49 reports, 726 users and 90 XP events.
+- [x] Complete the focused security audit plus authenticated write and video-processing load acceptance. The full backend/PostGIS/Moto suite passes 69 tests; bounded real-API write and FFmpeg drills pass with zero HTTP failures or reward/discovery leakage.
+- [x] Run the Docker Compose, persistent ElasticMQ, Moto S3/SQS and container-image scan gates.
+- [x] Finish contributor, moderator, administrator and release-checklist guides.
 - [ ] Run physical Android Chrome and iPhone Safari acceptance.
 - [x] Add a scheduled BMC ward/contact and Digital Sansad member recheck with incomplete-snapshot rollback and expiry of replaced contacts/MP records.
 - [ ] Enable the schedules in a reviewed AWS environment and obtain approval for BMC layer redistribution before public launch.
@@ -57,11 +77,13 @@ Do not mark CQ-00–CQ-14 collectively complete from the current intermediate va
 
 - [x] Keep the Google account action visible for guest and registered/demo identities, expose linked-provider state and show the exact configured callback URL.
 - [x] Require both Google client ID and secret before advertising OAuth as enabled; document local and deployed redirect setup.
-- [ ] Supply operator-owned Google OAuth credentials and complete live new-account, existing-account and merge acceptance. No credentials are stored in the repository.
+- [x] Handle consent cancellation, expired/session-mismatched or replayed state, incomplete responses, unverified email and provider failures through safe Profile messages; keep OAuth state session-bound, PKCE-protected and single-use.
+- [x] Exercise the authorization request and a fully mocked verified-ID-token callback, session rotation and failure redirects without representing mocks as a live Google validation.
+- [ ] Complete live Google consent plus new-account, existing-account and merge acceptance. Operator-owned local credentials are installed securely and the real authorization-start URL passes client, callback, state, nonce and PKCE checks; no credential is stored in version control.
 
-Current container blocker: about 3 GB disk space is free; the full container/browser release gate needs at least 8 GB.
+The production Compose application is healthy at `http://localhost:3000`: PostGIS, Redis, persistent ElasticMQ, API, worker and web are running; migrations and seed completed successfully.
 
-Latest focused validation: 43 backend/PostGIS tests, TypeScript and Ruff pass. All 26 current Playwright cases have passing desktop/mobile Chrome evidence after replacing stale demo-geography fixtures and adding Google-option, operational-ownership and Community Group admin coverage. A live reference refresh validated 230 Mumbai postal points, 24 BMC wards, 47 BMC contacts and six sitting Mumbai MPs. See [Google identity and Mumbai reference validation](validation/2026-09-13-google-mumbai.md).
+Latest focused validation: 69 backend/PostGIS/Moto tests and full API/test/operations Ruff pass. The security suite covers CSRF/origin, IDOR, upload misuse, private media, restriction, privilege and check-in replay. The authenticated drill passes 96 concurrent/retried mutations, and the video drill passes four real MP4/WebM HTTP workflows plus MIME/duration rejection. Ten focused Playwright checks pass on mobile Chrome and mobile WebKit for the compact Feed range dropdown, Seen/follow presentation, ranked `dom` locality autocomplete, Dombivli map zoom and outside-BMC context, visible Google linking and safe callback messages. The earlier broader browser matrix remains valid, and the isolated backup/restore/rebuild drill passes. ElasticMQ persistence and outbox receipt checks pass, and all four local images record zero fixed HIGH/CRITICAL scan findings. The public feed contains exactly ten sourced Mumbai reports. See [container/queue/storage acceptance](validation/2026-09-25-container-queue-storage.md), [25 September security acceptance](validation/2026-09-25-security-acceptance.md), [25 September video-processing load](validation/2026-09-25-video-processing-load.md), [authenticated write load](validation/2026-09-24-authenticated-write-load.md), [24 September Feed/search/identity validation](validation/2026-09-24-feed-search-google.md), [20 September sourced showcase validation](validation/2026-09-20-sourced-showcase.md), [19 September continuation validation](validation/2026-09-19-continuation.md) and [Google identity and Mumbai reference validation](validation/2026-09-13-google-mumbai.md).
 
 ## Historical reference UX reconciliation — 12 September
 
@@ -82,7 +104,7 @@ The approved V1 decisions still govern conflicts: guest-first reporting with man
 | UX-05 | Separate “I've seen this” attention from registered verification; unique reversible confirmation, counts/last-seen, guest/account merge handling; no XP or verification from attention alone | Pending; existing upvotes and verification stay distinct | CQ-03/08/09 |
 | UX-06 | Report photo, age, status and verification facts; sticky resolution/dispute actions; current-photo dispute evidence; before/after resolution view and clear review consequences | Partial domain workflows; complete browser journeys, dispute media and sticky UI remain | CQ-06/09 |
 | UX-07 | Configurable sourced authority chain, role/contact sheet, phone/email/WhatsApp/portal links and prepared complaint text; external-opening event never means sent/received | Pending; effective reviewed owner resolution exists, role/contact data and UI remain | CQ-02/05/09/12 |
-| UX-08 | Factual ward/constituency/representative metrics: total, active, resolved, resolution rate, average unresolved age, overlapping wards, recent reports, provenance; neutral burden comparison separate from XP leaderboard | Partial: current spatial counts, crossings, dates/review, age/rate with explicit denominators and no-data states, and linked ward/constituency pages implemented; representative profile and comparative analytics remain | CQ-05/10, M2/M4 |
+| UX-08 | Factual ward/constituency/representative metrics: total, active, resolved, resolution rate, average unresolved age, overlapping wards, recent reports, provenance; neutral burden comparison separate from XP leaderboard | Partial: spatial counts, crossings, dates/review, no-data states, linked ward/constituency pages, and MLA/MP profile pages with active/resolved totals, wards and recent reports are implemented; neutral comparative analytics and average-age presentation remain | CQ-05/10, M2/M4 |
 | UX-09 | Adult/Gen Z mission and collection presentation with cream/sky/aqua/mint/lavender and restrained XP gold; optional portraits, verified reward feedback, reduced motion and readable contrast | Portrait flow verified; wider visual refresh and feedback pending | CQ-04/10/12, G1/G2 |
 | UX-10 | Shared ward goal admin create/edit/publish/cancel, citizen progress, unique accepted outcomes and immediate reversals | Implemented with migration/API/UI, two PostGIS tests and desktop/mobile admin publish/cancel→citizen visibility tests; complete event/resolution journey integration pending | CQ-02/05/10/11, G3 |
 | UX-11 | Share public report/area/impact with Web Share/copy/download fallbacks; distinct monthly/cleanup cards; notification preferences/reminders and app-shell PWA | Partial; full delivery and visibility-revocation acceptance pending | CQ-12 |
@@ -117,4 +139,4 @@ Reference research is complete and the user has authorized resuming implementati
 ## Existing implementation and validation gaps
 
 - Run the frozen uv environment and full Compose stack, including ElasticMQ persistence, duplicate delivery, restart, and Docker image builds. As of 12 September, free space is approximately 6.7 GB; the earlier run had fallen below 1 GB.
-- Git is readable again as of 12 September. Confirm LICENSE and dependency 
+- Git is readable again as of 12 September. Confirm LICENSE and dependency

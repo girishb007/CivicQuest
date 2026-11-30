@@ -7,9 +7,9 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import tarfile
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 

@@ -7,7 +7,18 @@ from sqlalchemy import delete, func, select
 from .common import notify, user_ids
 from .config import settings
 from .db import now
-from .models import Badge, Dex, Identity, Participation, QuestProgress, Report, User, Verification, XPEvent
+from .models import (
+    Area,
+    Badge,
+    Dex,
+    Identity,
+    Participation,
+    QuestProgress,
+    Report,
+    User,
+    Verification,
+    XPEvent,
+)
 
 TZ = ZoneInfo("Asia/Kolkata")
 
@@ -285,6 +296,8 @@ def profile(db, user, public=False):
         value.update(
             identity_type=user.identity_type,
             role=user.role,
+            home_area_id=user.home_area_id,
+            home_area_name=db.get(Area, user.home_area_id).name if user.home_area_id and db.get(Area, user.home_area_id) else None,
             linked_providers=sorted(set(db.scalars(select(Identity.provider).where(Identity.user_id.in_(ids))))),
         )
     else:

@@ -3,7 +3,7 @@ import io
 import pytest
 from civicquest.geo import point
 from civicquest.media import Storage, decode
-from civicquest.models import Category, Identity, Report, User, Verification, XPEvent
+from civicquest.models import Area, Category, Identity, Report, User, Verification, XPEvent
 from civicquest.progress import award, invalidate_report, profile, verify_report
 from civicquest.schemas import Push
 from fastapi import HTTPException
@@ -137,3 +137,35 @@ def test_linking_removes_new_self_votes_and_verifications(db):
     assert db.get(Vote, (report.id, target.id)) is None
     assert report.verification == "unverified"
     assert profile(db, target)["xp"] == 0
+
+
+def test_leaderboard_snapshots_are_stable_and_filter_profiles_that_are_no_longer_public(db):
+    from civicquest.leaderboards import create_snapshot, latest, safe_entries
+
+    area = db.scalar(select(Area).where(Area.active.is_(True), Area.area_type == "ward"))
+    first = User(
+        identity_type="registered",
+        handle="snapshot_first",
+        display_name="Snapshot First",
+        home_area_id=area.id,
+    )
+    second = User(
+        identity_type="registered",
+        handle="snapshot_second",
+        display_name="Snapshot Second",
+        home_area_id=area.id,
+    )
+    db.add_all([first, second])
+    db.flush()
+    award(db, first.id, "test", "report", "leader-one", 30)
+    award(db, second.id, "test", "report", "leader-two", 20)
+    snapshot = create_snapshot(db, area.id, "all")
+    initial = {entry["handle"]: entry["xp"] for entry in snapshot.entries}
+    assert initial["snapshot_first"] == 30
+    assert initial["snapshot_second"] == 20
+    award(db, second.id, "test", "report", "leader-three", 50)
+    assert latest(db, area.id, "all").id == snapshot.id
+    assert {entry["handle"]: entry["xp"] for entry in snapshot.entries}["snapshot_second"] == 20
+    first.status = "deleted"
+    db.flush()
+    assert "snapshot_first" not in [entry["handle"] for entry in safe_entries(db, snapshot)]

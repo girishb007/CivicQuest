@@ -5,12 +5,12 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 
 from . import schemas
-from .auth import registered
+from .auth import moderator, registered
 from .common import audit, fail
 from .db import get_db, now
 from .geo import coords, point
 from .media import Storage, authorize_upload, classify, complete_catch_upload
-from .models import CatchCaptureSession, Category, Media, Report, User
+from .models import CatchCaptureSession, Category, Media, ModerationCase, Report, User
 
 router = APIRouter(prefix="/api/v1")
 
@@ -97,11 +97,10 @@ def finalize_catch(
     media = db.scalar(select(Media).where(Media.capture_session_id == session.id))
     if not media or media.state != "processed":
         fail("MEDIA_PROCESSING", "Finish processing the live capture before posting", 409)
-    safety = (
-        classify(media)
-        if not media.content_type.startswith("video/")
-        else {"safe": False, "flags": ["video_safety_provider_unavailable"]}
-    )
+    try:
+        safety = classify(media)
+    except Exception as error:
+        safety = {"safe": False, "flags": ["safety_check_failed"], "provider_error": type(error).__name__}
     media.flags = {**media.flags, "safety_result": safety}
     location = coords(session.location)
     report = Report(
@@ -123,6 +122,20 @@ def finalize_catch(
     media.report_id = report.id
     session.report_id = report.id
     session.used_at = now()
+    if not safety.get("safe"):
+        db.add(
+            ModerationCase(
+                report_id=report.id,
+                kind="catch_safety_review",
+                priority=1,
+                details={
+                    "flags": safety.get("flags", []),
+                    "media_id": media.id,
+                    "media_kind": "video" if media.content_type.startswith("video/") else "photo",
+                    "safety_sample_count": media.flags.get("safety_sample_count"),
+                },
+            )
+        )
     audit(
         db,
         user.id,
@@ -189,9 +202,46 @@ def remove_catch(report_id: str, user=Depends(registered), db=Depends(get_db, sc
         fail("NOT_FOUND", "Civic Catch not found", 404)
     report.visibility = "removed"
     media = db.scalar(select(Media).where(Media.report_id == report.id))
-    if media and media.public_key:
+    if media:
         Storage().delete(media.public_key)
         Storage().delete(media.flags.get("poster_key"))
+        Storage().delete(media.flags.get("safety_key"))
         media.public_key = None
     audit(db, user.id, "report", report.id, "catch_removed")
     return {"removed": True}
+
+
+@router.post("/admin/catches/{report_id}/decision")
+def review_catch(
+    report_id: str,
+    body: schemas.MessageModeration,
+    user=Depends(moderator),
+    db=Depends(get_db, scope="function"),
+):
+    report = db.scalar(select(Report).where(Report.id == report_id).with_for_update())
+    if not report or report.report_type != "civic_catch":
+        fail("NOT_FOUND", "Civic Catch not found", 404)
+    cases = list(
+        db.scalars(
+            select(ModerationCase).where(
+                ModerationCase.report_id == report.id,
+                ModerationCase.kind == "catch_safety_review",
+                ModerationCase.state != "closed",
+            )
+        )
+    )
+    if not cases:
+        fail("REVIEW_NOT_FOUND", "No open Civic Catch safety review exists", 404)
+    if body.decision == "keep":
+        report.visibility = "public"
+        decision = "published"
+    else:
+        report.visibility = "restricted" if body.decision == "restrict" else "removed"
+        decision = body.decision
+    for case in cases:
+        case.state = "closed"
+        case.decision = decision
+        case.closed_at = now()
+        case.details = {**case.details, "decision_reason": body.reason, "reviewed_by": user.id}
+    audit(db, user.id, "report", report.id, f"catch_{decision}", body.reason)
+    return {"id": report.id, "visibility": report.visibility, "decision": decision}

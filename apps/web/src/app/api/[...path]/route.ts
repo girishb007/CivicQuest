@@ -2,6 +2,8 @@ import type { NextRequest } from 'next/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+// Leave room for a free backend to wake after inactivity.
+export const maxDuration = 120;
 
 // Resolve the private API address at runtime so one image works in local and ECS deployments.
 async function proxy(request: NextRequest) {

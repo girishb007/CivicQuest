@@ -25,7 +25,16 @@ def get_action(db, aid, user=None, locked=False):
 
 
 def action_data(db, a, user=None):
-    p = db.get(Participation, (a.id, user.id)) if user else None
+    p = (
+        db.scalar(
+            select(Participation)
+            .where(Participation.action_id == a.id, Participation.user_id.in_(user_ids(db, user.id)))
+            .order_by(Participation.joined_at.desc())
+            .limit(1)
+        )
+        if user
+        else None
+    )
     return {
         "id": a.id,
         "title": a.title,
@@ -42,7 +51,16 @@ def action_data(db, a, user=None):
         "status": a.status,
         "xp": 120,
         "demo": a.demo,
-        "participation": {"state": p.state, "checked_in": bool(p.checked_in_at)} if p else None,
+        "participation": {
+            "state": p.state,
+            "joined_at": p.joined_at.isoformat(),
+            "checked_in": bool(p.checked_in_at),
+            "checked_in_at": p.checked_in_at.isoformat() if p.checked_in_at else None,
+            "reviewed_at": p.reviewed_at.isoformat() if p.reviewed_at else None,
+            "review_reason": p.review_reason,
+        }
+        if p
+        else None,
     }
 
 
@@ -55,6 +73,21 @@ def actions(user=Depends(optional_user), db=Depends(get_db, scope="function")):
 @router.get("/civic-actions/{aid}")
 def action(aid: str, user=Depends(optional_user), db=Depends(get_db, scope="function")):
     return action_data(db, get_action(db, aid, user), user)
+
+
+@router.get("/me/action-participations")
+def my_action_participations(user=Depends(registered), db=Depends(get_db, scope="function")):
+    participations = db.scalars(
+        select(Participation)
+        .where(Participation.user_id.in_(user_ids(db, user.id)))
+        .order_by(Participation.joined_at.desc())
+    )
+    items = []
+    for participation in participations:
+        action = db.get(CivicAction, participation.action_id)
+        if action:
+            items.append(action_data(db, action, user))
+    return {"items": items}
 
 
 @router.post("/admin/actions")
@@ -254,7 +287,12 @@ def participants(aid: str, user=Depends(admin), db=Depends(get_db, scope="functi
                 "user_id": p.user_id,
                 "name": db.get(User, p.user_id).display_name,
                 "state": p.state,
+                "joined_at": p.joined_at.isoformat(),
                 "checked_in": bool(p.checked_in_at),
+                "checked_in_at": p.checked_in_at.isoformat() if p.checked_in_at else None,
+                "reviewed_at": p.reviewed_at.isoformat() if p.reviewed_at else None,
+                "review_reason": p.review_reason,
+                "reviewer": db.get(User, p.reviewed_by).display_name if p.reviewed_by else None,
                 "media": [
                     {"id": m.id, "role": m.role, "url": f"/api/v1/media/{m.id}/view"}
                     for m in db.scalars(
@@ -289,6 +327,7 @@ def approve_participant(
         fail("PROOF_NOT_READY", "Participation must have submitted proof", 409)
     p.state = "verified" if body.approved else "rejected"
     p.reviewed_by = user.id
+    p.reviewed_at = now()
     p.review_reason = body.reason
     if body.approved:
         source = aid

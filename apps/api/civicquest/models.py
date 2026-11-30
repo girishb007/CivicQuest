@@ -135,6 +135,7 @@ class Representative(Record, Base):
     source_id: Mapped[str | None] = mapped_column(String(120), index=True)
     party: Mapped[str | None]
     photo_url: Mapped[str | None]
+    photo_source_url: Mapped[str | None]
     fetched_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
     effective_from: Mapped[str]
     effective_to: Mapped[str | None]
@@ -492,6 +493,7 @@ class Participation(Base):
     checked_in_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(default="joined")
     reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
     review_reason: Mapped[str | None]
 
 

@@ -1,0 +1,38 @@
+{
+  "name": "CivicQuest requested locality supplement",
+  "version": "2026-09-20",
+  "reviewed": true,
+  "fetched_at": "2026-09-20T23:38:00Z",
+  "source_name": "OpenStreetMap snapshot",
+  "source_url": "https://www.openstreetmap.org/copyright",
+  "license": "ODbL 1.0",
+  "description": "A small reviewed supplement for requested locality examples outside the BMC postal dataset; it is not a complete MMR gazetteer.",
+  "items": [
+    {
+      "name": "Dombivli East",
+      "aliases": ["Dombivali East", "Dombivli", "Dombivali"],
+      "city": "Kalyan-Dombivli",
+      "district": "Thane",
+      "pincode": "421201",
+      "lat": 19.2111814,
+      "lng": 73.091129,
+      "bbox": [73.071129, 19.1911814, 73.111129, 19.2311814],
+      "osm_type": "node",
+      "osm_id": 2629924560,
+      "source_url": "https://www.openstreetmap.org/node/2629924560"
+    },
+    {
+      "name": "Dombivli West",
+      "aliases": ["Dombivali West", "Dombivli", "Dombivali"],
+      "city": "Kalyan-Dombivli",
+      "district": "Thane",
+      "pincode": "421202",
+      "lat": 19.2221822,
+      "lng": 73.0809274,
+      "bbox": [73.0609274, 19.2021822, 73.1009274, 19.2421822],
+      "osm_type": "node",
+      "osm_id": 2629924561,
+      "source_url": "https://www.openstreetmap.org/node/2629924561"
+    }
+  ]
+}

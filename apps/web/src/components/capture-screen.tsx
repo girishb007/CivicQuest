@@ -19,7 +19,8 @@ import {useEffect, useRef, useState} from 'react';
 import {useForm} from 'react-hook-form';
 import {z} from 'zod';
 
-import {locate, post, uploadPhoto, type UploadAttempt} from '@/lib/api';
+import {locate, post, uploadPhoto} from '@/lib/api';
+import {clearPlaceRecovery, loadPlaceRecovery, savePlaceRecovery, type PlaceAttempt} from '@/lib/capture-recovery';
 
 const schema = z.object({
   title: z.string().min(3, 'Give your report a short title').max(160),
@@ -49,17 +50,17 @@ const preferredCategories = [
   ['open_drain', 'Drainage'],
   ['other', 'Other'],
 ] as const;
+const maxPhotoBytes = 20 * 1024 * 1024;
 
 export function CaptureScreen({cfg, notify}: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
   const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
+  const [recovered, setRecovered] = useState(false);
   const [result, setResult] = useState<any>();
-  const attempt = useRef<
-    {signature: string; file: File; key: string; finalizeKey: string; id?: string; upload: UploadAttempt}
-    | undefined
-  >(undefined);
+  const attempt = useRef<PlaceAttempt | undefined>(undefined);
+  const selectedFile = useRef<File | null>(null);
   const form = useForm<FormValues, unknown, Values>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -86,7 +87,12 @@ export function CaptureScreen({cfg, notify}: Props) {
     const subscription = form.watch((value) =>
       localStorage.setItem('cq_place_draft', JSON.stringify(value)),
     );
-    return () => subscription.unsubscribe();
+    let active=true;
+    loadPlaceRecovery().then(saved=>{
+      if(!active||!saved||selectedFile.current)return;
+      selectedFile.current=saved.file;setFile(saved.file);attempt.current=saved.attempt;setRecovered(true);
+    });
+    return () => {active=false;subscription.unsubscribe();};
   }, [form]);
 
   useEffect(() => {
@@ -98,6 +104,16 @@ export function CaptureScreen({cfg, notify}: Props) {
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
+
+  function chooseFile(next: File | null) {
+    setRecovered(false);setError('');attempt.current=undefined;selectedFile.current=next;
+    if (next && next.size > maxPhotoBytes) {
+      selectedFile.current=null;setFile(null);setError('Photo must be 20 MB or smaller. Choose a smaller HEIC or image file.');
+      void clearPlaceRecovery();return;
+    }
+    setFile(next);
+    if(next)void savePlaceRecovery(next);else void clearPlaceRecovery();
+  }
 
   async function submit(values: Values) {
     if (!file) {
@@ -114,18 +130,25 @@ export function CaptureScreen({cfg, notify}: Props) {
         finalizeKey: crypto.randomUUID(),
         upload: {},
       };
+      void savePlaceRecovery(file, attempt.current);
     }
     const current = attempt.current;
     setError('');
     try {
       setPhase('Saving your report…');
-      if (!current.id) current.id = (await post('/reports/drafts', payload, current.key)).id;
+      if (!current.id) {
+        current.id = (await post('/reports/drafts', payload, current.key)).id;
+        await savePlaceRecovery(file, current);
+      }
       setPhase('Securing your photo…');
-      await uploadPhoto(`/reports/${current.id}/media/presign`, file, 'evidence', current.upload);
+      await uploadPhoto(`/reports/${current.id}/media/presign`, file, 'evidence', current.upload,
+        () => { void savePlaceRecovery(file, current); });
       setPhase('Starting safety checks…');
       setResult(await post(`/reports/${current.id}/finalize`, {}, current.finalizeKey));
       localStorage.removeItem('cq_place_draft');
+      await clearPlaceRecovery();
     } catch (caught: any) {
+      await savePlaceRecovery(file, current);
       setError(`${caught.message} Your draft is saved; retry when you are ready.`);
     } finally {
       setPhase('');
@@ -154,7 +177,6 @@ export function CaptureScreen({cfg, notify}: Props) {
       .map((item: any) => [item.code, item.name]),
   );
   const categories = preferredCategories.filter(([code]) => allowed.has(code));
-  for (const item of allowed) if (!categories.some(([code]) => code === item[0])) categories.push(item as any);
 
   return (
     <>
@@ -170,6 +192,7 @@ export function CaptureScreen({cfg, notify}: Props) {
       <form className="capture-mobile" onSubmit={form.handleSubmit(submit)}>
         <section className="form-panel">
           <h2><span className="step-number">1</span>Add live evidence</h2>
+          {recovered && <p className="notice" role="status"><RotateCcw size={16}/>Your private photo and unfinished upload were restored on this device. Draft evidence expires locally after 24 hours.</p>}
           <label className={`upload-area ${preview ? 'has-photo' : ''}`}>
             {preview ? (
               <img src={preview} alt="Your report evidence preview"/>
@@ -180,14 +203,14 @@ export function CaptureScreen({cfg, notify}: Props) {
               type="file"
               accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
               capture="environment"
-              onChange={(event) => setFile(event.target.files?.[0] || null)}
+              onChange={(event) => chooseFile(event.target.files?.[0] || null)}
               aria-label="Report photo"
             />
           </label>
           {file && (
             <div className="photo-tools">
-              <label className="button outline"><ImagePlus size={15}/>Replace<input type="file" accept="image/*" capture="environment" onChange={(event) => setFile(event.target.files?.[0] || null)}/></label>
-              <button type="button" className="button outline" onClick={() => setFile(null)}><X size={15}/>Remove</button>
+              <label className="button outline"><ImagePlus size={15}/>Replace<input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" capture="environment" onChange={(event) => chooseFile(event.target.files?.[0] || null)}/></label>
+              <button type="button" className="button outline" onClick={() => chooseFile(null)}><X size={15}/>Remove</button>
             </div>
           )}
           <p className="field-note"><ShieldCheck size={15}/>Avoid confrontation and keep identifying details out of the frame.</p>

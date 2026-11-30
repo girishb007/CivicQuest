@@ -2,9 +2,9 @@
 import asyncio
 import json
 import os
-from pathlib import Path
 import statistics
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx

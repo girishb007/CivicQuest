@@ -1,0 +1,40 @@
+{
+  "checked_at": "2026-09-25T18:07:53Z",
+  "scanner": "Trivy 0.74.0",
+  "settings": {
+    "scanners": [
+      "vuln"
+    ],
+    "severity": [
+      "HIGH",
+      "CRITICAL"
+    ],
+    "ignore_unfixed": true
+  },
+  "images": [
+    {
+      "image": "civicquest-api:latest",
+      "image_id": "sha256:5bbbe8d6608f5278dbbcbf6b0100551b4410a2548bcf61cb48c6df1ac45989e6",
+      "high": 0,
+      "critical": 0
+    },
+    {
+      "image": "civicquest-web:latest",
+      "image_id": "sha256:0598144134f2598338d7bd3829e543ce1e244269b70d66c64f5d1f779466b213",
+      "high": 0,
+      "critical": 0
+    },
+    {
+      "image": "civicquest-db:latest",
+      "image_id": "sha256:1ffe0dd76aa0f5b4c6f0fd2d8cec553dd22a13dd36bff9ff7cc59fea55cc1d24",
+      "high": 0,
+      "critical": 0
+    },
+    {
+      "image": "civicquest-queue:latest",
+      "image_id": "sha256:d0733920c54e0828805c3ec687da7a071e58c828c68ec60042d33a51e5e53635",
+      "high": 0,
+      "critical": 0
+    }
+  ]
+}

@@ -32,8 +32,8 @@ services:
     ports: ['127.0.0.1:56379:6379']
     volumes: [redis:/data]
   queue:
-    image: softwaremill/elasticmq-native:1.6.15
-    volumes: ['./infrastructure/docker/elasticmq.conf:/opt/elasticmq.conf:ro', 'queue:/data']
+    build: {context: ., dockerfile: infrastructure/docker/elasticmq.Dockerfile}
+    volumes: ['queue:/data']
     ports: ['127.0.0.1:9324:9324']
   migrate:
     <<: *app

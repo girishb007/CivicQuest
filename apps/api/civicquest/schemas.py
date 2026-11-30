@@ -28,6 +28,10 @@ class Portrait(Input):
     portrait_id: Literal["explorer", "observer", "neighbour", "maker", "gardener", "navigator"] | None
 
 
+class HomeArea(Input):
+    area_id: str
+
+
 class Draft(Point):
     report_type: Literal["place", "civic_catch"] = "place"
     category: str = Field(min_length=1, max_length=60)

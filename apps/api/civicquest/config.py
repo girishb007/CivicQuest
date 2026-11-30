@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     audit_retention_days: int = 365
     security_retention_days: int = 14
 
+    @property
+    def google_callback_url(self) -> str:
+        """The one canonical redirect URI operators must register with Google."""
+        return self.origin.rstrip("/") + "/api/v1/auth/google/callback"
+
     @model_validator(mode="after")
     def production_guards(self):
         if self.env not in {"local", "test"}:

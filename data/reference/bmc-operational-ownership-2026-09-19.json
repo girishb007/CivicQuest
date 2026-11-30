@@ -1,0 +1,30 @@
+{
+  "type": "CivicQuestOperationalOwnershipSnapshot",
+  "reviewed": true,
+  "reviewed_at": "2026-09-19T00:00:00Z",
+  "scope": "All 24 BMC administrative wards",
+  "rules": [
+    {
+      "category_family": "waste",
+      "name": "{ward} Solid Waste Management section",
+      "department": "BMC Solid Waste Management Department",
+      "source_url": "https://www.mcgm.gov.in/irj/go/km/docs/documents/MCGM%20Department%20List/ChiefEngineerSolidWasteManagement/RTI%20Manuals/CESWM_RTI_E02.pdf",
+      "effective_from": "2026-09-19",
+      "review_note": "BMC's official SWM manual assigns street sweeping, collection, removal and transportation of municipal solid waste, disposal, and cleansing of public streets to the SWM Department. Ward manuals establish ward SWM operations."
+    },
+    {
+      "category_family": "water",
+      "name": "Assistant Engineer (Water Works), {ward}",
+      "department": "BMC Hydraulic Engineer Department",
+      "source_url": "https://www.mcgm.gov.in/irj/go/km/docs/documents/HomePage%20Data/FAQ/SANKALAN%20FAQ%20-ENGLISH%20COPY-%20MCGM%20MUMBAI.pdf",
+      "effective_from": "2026-09-19",
+      "review_note": "BMC's official FAQ states that the Assistant Engineer Water Works heads water distribution, system operation and maintenance, and complaint redressal in each of the 24 wards."
+    }
+  ],
+  "unresolved_families": {
+    "roads": "BMC distinguishes major and minor roads and excludes roads held by PWD, Railways, MMRDA, MHADA and Mumbai Port Trust; a report needs asset-level jurisdiction before an owner is asserted.",
+    "drainage": "BMC assigns major-nalla desilting to the central SWD agency and minor nallas to wards; the current report contract does not yet capture that asset subtype.",
+    "lighting": "BMC coordinates street lighting through ward offices and electricity organizations that maintain all-in-hire assets; the responsible utility must be identified for the individual pole.",
+    "other": "No category-specific operational owner can be inferred."
+  }
+}

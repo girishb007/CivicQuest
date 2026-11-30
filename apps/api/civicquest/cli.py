@@ -20,12 +20,15 @@ def main():
             "rebuild",
             "import-boundaries",
             "import-representatives",
+            "import-ownership",
             "install-mumbai-reference",
+            "install-showcase",
             "import-postal",
             "import-bmc-offices",
             "refresh-reference",
             "retry-jobs",
             "retention",
+            "reminders",
         ],
     )
     p.add_argument("--file")
@@ -54,18 +57,24 @@ def main():
             from .operations import retain_originals
 
             print("Purged originals:", retain_originals(db))
+        if args.command == "reminders":
+            from .operations import schedule_action_reminders
+
+            print("Action reminders created:", schedule_action_reminders(db))
         if args.command == "seed":
             from .seed import seed
 
             seed(db)
         elif args.command == "rebuild":
             from .attention import rebuild_hotspots
+            from .leaderboards import rebuild_snapshots
             from .models import User
             from .progress import rebuild_progress
 
             rebuild_hotspots(db)
             for uid in db.scalars(select(User.id).where(User.status == "active")):
                 rebuild_progress(db, uid)
+            print("Leaderboard snapshots:", rebuild_snapshots(db))
         elif args.command == "import-boundaries":
             from .geo import import_geojson
 
@@ -80,10 +89,17 @@ def main():
             if not args.file:
                 p.error("--file is required")
             print("Imported representatives:", len(import_representatives(db, json.loads(Path(args.file).read_text()))))
+        elif args.command == "import-ownership":
+            from .reference_data import import_operational_ownership
+
+            if not args.file:
+                p.error("--file is required")
+            print("Imported ownership rules:", len(import_operational_ownership(
+                db, json.loads(Path(args.file).read_text()))))
         elif args.command == "install-mumbai-reference":
             from .geo import import_geojson
             from .models import Area, Dataset
-            from .reference_data import import_representatives
+            from .reference_data import import_operational_ownership, import_representatives
 
             root = Path(args.file or "data/reference")
             bundles = [
@@ -103,7 +119,15 @@ def main():
             for area in db.scalars(select(Area).where(Area.dataset_id.in_(synthetic_ids))):
                 area.active = False
             reps = import_representatives(db, json.loads((root / "mumbai-representatives-2026-09-13.json").read_text()))
-            print("Installed Mumbai datasets:", len(datasets), "representatives:", len(reps))
+            owners = import_operational_ownership(
+                db, json.loads((root / "bmc-operational-ownership-2026-09-19.json").read_text())
+            )
+            print("Installed Mumbai datasets:", len(datasets), "representatives:", len(reps),
+                  "ownership rules:", len(owners))
+        elif args.command == "install-showcase":
+            from .showcase import install_showcase
+
+            print("Installed sourced showcase reports:", len(install_showcase(db, Path(args.file or "data/showcase"))))
         elif args.command == "import-postal":
             from .reference_data import import_postal_places
 

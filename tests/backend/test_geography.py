@@ -1,9 +1,11 @@
 """Real PostGIS checks for electoral crossings and time-bounded public context."""
 import copy
+import json
+from pathlib import Path
 
 import pytest
 from civicquest import geo
-from civicquest.models import Area, Category, Dataset, Officer, Report, Representative, User
+from civicquest.models import Area, Authority, Category, Dataset, Officer, Report, Representative, User
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from test_journeys import clients  # noqa: F401
@@ -20,6 +22,25 @@ def import_areas(db, features, name="geography-test", version="1"):
     return geo.import_geojson(db, {"type": "FeatureCollection", "features": features},
                              {"name": name, "version": version, "source_url": "https://example.invalid",
                               "license": "CC0", "reviewed": False, "synthetic": True})
+
+
+def test_reviewed_bmc_ownership_import_is_complete_conservative_and_idempotent(db):
+    from civicquest.reference_data import import_operational_ownership
+
+    geography = json.loads(Path("data/reference/mumbai-bmc-administrative-wards.geojson").read_text())
+    metadata = json.loads(Path("data/reference/bmc-wards.metadata.json").read_text())
+    dataset = geo.import_geojson(db, geography, metadata)
+    db.execute(update(Area).where(Area.dataset_id == dataset.id).values(active=True))
+    document = json.loads(Path("data/reference/bmc-operational-ownership-2026-09-19.json").read_text())
+    assert len(import_operational_ownership(db, document)) == 48
+    assert len(import_operational_ownership(db, document)) == 48
+    rules = list(db.scalars(select(Authority).where(Authority.reviewed.is_(True))))
+    assert len(rules) == 48
+    assert {rule.category_family for rule in rules} == {"waste", "water"}
+    assert len({rule.area_id for rule in rules}) == 24
+    assert not db.scalar(select(Authority).where(Authority.category_family.in_([
+        "roads", "drainage", "lighting", "other"
+    ])))
 
 
 @pytest.fixture
@@ -106,6 +127,34 @@ def test_representatives_require_review_and_current_terms(db, geography):
     assert geo.accountability(db, 19.1, 72.86, category)["representatives"] == []
 
 
+def test_representative_detail_counts_reports_inside_constituency(db, geography):
+    seat = geography["crossing-seat"]
+    person = Representative(name="Current MLA", role="MLA", party="Example Party", area_id=seat.id,
+                            source_url="https://example.invalid/result", source_name="Official result",
+                            reviewed=True, effective_from="2024-01-01")
+    user = User()
+    category = Category(code="rep_detail", name="Waste", report_type="place", family="waste")
+    db.add_all([person, user, category])
+    db.flush()
+    inside = Report(reporter_id=user.id, report_type="place", category=category.code,
+                    location=geo.point(19.1, 72.86), status="resolved", visibility="public",
+                    area_id=geography["west-ward"].id)
+    outside = Report(reporter_id=user.id, report_type="place", category=category.code,
+                     location=geo.point(19.1, 72.84), status="open", visibility="public",
+                     area_id=geography["west-ward"].id)
+    db.add_all([inside, outside])
+    db.flush()
+    body = geo.representative_details(db, person.id)
+    assert body["area"]["id"] == seat.id
+    assert body["statistics"]["total_reports"] == 1
+    assert body["statistics"]["resolved"] == 1
+    assert body["statistics"]["resolution_rate"] == 1
+    assert [item["id"] for item in body["reports"]] == [inside.id]
+    assert {ward["id"] for ward in body["wards"]} == {
+        geography["west-ward"].id, geography["east-ward"].id
+    }
+
+
 def test_representative_snapshot_requires_existing_area_and_is_idempotent(db, geography):
     from civicquest.reference_data import import_representatives
 
@@ -114,11 +163,14 @@ def test_representative_snapshot_requires_existing_area_and_is_idempotent(db, ge
                            "role": "MLA", "name": "Reviewed Person", "party": "Example Party",
                            "source_name": "Official result", "source_id": "seat-1",
                            "source_url": "https://example.invalid/official", "effective_from": "2024-11-24",
+                           "photo_url": "https://example.invalid/portrait.jpg",
+                           "photo_source_url": "https://example.invalid/portrait-source",
                            "reviewed": True}]}
     first = import_representatives(db, snapshot)[0]
     second = import_representatives(db, snapshot)[0]
     assert second.id == first.id
     assert second.party == "Example Party"
+    assert second.photo_source_url == "https://example.invalid/portrait-source"
     assert second.fetched_at.isoformat() == "2026-09-13T12:00:00+00:00"
     snapshot["items"][0]["area_code"] = "missing"
     with pytest.raises(HTTPException) as missing:
@@ -140,8 +192,52 @@ def test_postal_import_keeps_mumbai_points_inside_coverage_and_is_idempotent(db,
                 "fetched_at": "2026-09-13T12:00:00Z"}
     assert len(import_postal_places(db, rows, metadata)) == 1
     assert len(import_postal_places(db, rows, metadata)) == 1
-    assert db.scalar(select(func.count()).select_from(PostalPlace)) == 1
-    assert db.scalar(select(PostalPlace.pincode)) == "400001"
+    imported = list(db.scalars(select(PostalPlace).where(PostalPlace.office_name == "Test GPO")))
+    assert len(imported) == 1
+    assert imported[0].pincode == "400001"
+
+
+def test_place_search_ranks_partial_localities_and_marks_outside_bmc(db, geography, clients):  # noqa: F811
+    from civicquest.db import now
+    from civicquest.models import PostalPlace
+
+    db.add(PostalPlace(pincode="499999", office_name="Dadar Search Test S.O", district="MUMBAI",
+                       location=geo.point(19.1, 72.84), source_url="https://example.invalid/postal",
+                       source_version="test", fetched_at=now(), active=True))
+    db.flush()
+    citizen, _ = clients()
+    response = citizen.get("/api/v1/places/search?q=dom")
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert [item["name"] for item in items[:2]] == ["Dombivli East", "Dombivli West"]
+    assert all(item["coverage"] == "outside_bmc" for item in items[:2])
+    assert all(item["coverage_label"] == "Outside current BMC coverage" for item in items[:2])
+    assert all(item["source_name"] == "OpenStreetMap snapshot" for item in items[:2])
+    assert items[0]["lat"] == pytest.approx(19.2111814)
+    assert items[0]["suggested_zoom"] > 13
+
+    exact = citizen.get("/api/v1/places/search?q=Dombivli%20West").json()["items"]
+    assert exact[0]["name"] == "Dombivli West"
+    postal = citizen.get("/api/v1/places/search?q=dad").json()["items"]
+    assert postal[0]["name"] == "499999 · Dadar Search Test S.O"
+    assert postal[0]["coverage"] == "bmc"
+    assert citizen.get("/api/v1/places/search?q=cross").json()["items"][0]["area_type"] \
+        == "assembly_constituency"
+    geography["crossing-seat"].name = "Andheri East"
+    db.add_all([
+        PostalPlace(pincode="499998", office_name="Andheri Search Test S.O", district="MUMBAI",
+                    location=geo.point(19.1, 72.84), source_url="https://example.invalid/postal",
+                    source_version="test", fetched_at=now(), active=True),
+        PostalPlace(pincode="499997", office_name="Santacruz P and T Colony Test S.O", district="MUMBAI",
+                    location=geo.point(19.1, 72.84), source_url="https://example.invalid/postal",
+                    source_version="test", fetched_at=now(), active=True),
+    ])
+    db.flush()
+    ranked = citizen.get("/api/v1/places/search?q=and").json()["items"]
+    assert ranked[0]["name"] == "Andheri East"
+    assert ranked[1]["name"] == "499998 · Andheri Search Test S.O"
+    assert "Santacruz" not in ranked[0]["name"]
+    assert citizen.get("/api/v1/places/search?q=%20%20").json() == {"items": []}
 
 
 def test_bmc_office_import_binds_reviewed_contacts_to_official_ward(db, geography):
@@ -154,7 +250,9 @@ def test_bmc_office_import_binds_reviewed_contacts_to_official_ward(db, geograph
     metadata = {"source_url": "https://mcgm.example/official", "verified_at": "2026-09-13T12:00:00Z"}
     assert len(import_bmc_ward_offices(db, document, metadata)) == 1
     assert len(import_bmc_ward_offices(db, document, metadata)) == 1
-    office = db.scalar(select(Officer))
+    office = db.scalar(
+        select(Officer).where(Officer.area_id == geography["west-ward"].id, Officer.title == "BMC Ward Office")
+    )
     assert office.title == "BMC Ward Office"
     assert office.phone == "022-12345678"
     assert office.reviewed is True

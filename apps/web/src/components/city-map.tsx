@@ -2,28 +2,35 @@
 import {useEffect,useRef,useState} from 'react';
 import maplibregl,{Map as MapInstance,GeoJSONSource} from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import {Layers} from 'lucide-react';
 import type {Viewport} from '@/lib/explore-state';
 
 type Location={lat:number;lng:number};
 export type ReportMarker={id:string;title:string;category:string;status:string;severity?:string;lat:number;lng:number};
 const points=(items:ReportMarker[])=>({type:'FeatureCollection' as const,features:items.map(item=>({type:'Feature' as const,geometry:{type:'Point' as const,coordinates:[item.lng,item.lat]},properties:{id:item.id,title:item.title,category:item.category,status:item.status,severity:item.severity||'medium'}}))});
-const localBaseStyle:any={version:8,sources:{'openstreetmap':{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,attribution:'© OpenStreetMap contributors'}},layers:[{id:'openstreetmap',type:'raster',source:'openstreetmap',paint:{'raster-saturation':-0.72,'raster-contrast':-0.08,'raster-brightness-max':0.94}}]};
 
 export default function CityMap({items,geo,providerKey,onLocation,onReportSelect,onAreaSelect,center,viewport,onViewport}:{items:ReportMarker[];geo:any;providerKey?:string;center?:Location;onLocation?:(p:Location)=>void;onReportSelect?:(id:string)=>void;onAreaSelect?:(id:string)=>void;viewport?:Viewport;onViewport?:(v:Viewport)=>void}){
  const root=useRef<HTMLDivElement>(null);const map=useRef<MapInstance|null>(null);
  const latest=useRef({items,geo,onLocation,onReportSelect,onAreaSelect,center,viewport,onViewport});latest.current={items,geo,onLocation,onReportSelect,onAreaSelect,center,viewport,onViewport};
  const [failed,setFailed]=useState(false);
+ const [wards,setWards]=useState(true);
+ const [notice,setNotice]=useState('');
+ const display=useRef({wards});display.current={wards};
  useEffect(()=>{
   if(!root.current)return;
   let instance:MapInstance;
-  try{instance=new maplibregl.Map({container:root.current,style:providerKey?`https://api.maptiler.com/maps/streets-v2-light/style.json?key=${encodeURIComponent(providerKey)}`:localBaseStyle,center:[latest.current.viewport?.lng??latest.current.center?.lng??72.851,latest.current.viewport?.lat??latest.current.center?.lat??19.033],zoom:latest.current.viewport?.zoom??10.5,attributionControl:{compact:true}});}catch{setFailed(true);return;}
+  try{instance=new maplibregl.Map({container:root.current,style:providerKey?`https://api.maptiler.com/maps/streets-v2-light/style.json?key=${encodeURIComponent(providerKey)}`:'https://tiles.openfreemap.org/styles/positron',center:[latest.current.viewport?.lng??latest.current.center?.lng??72.851,latest.current.viewport?.lat??latest.current.center?.lat??19.033],zoom:latest.current.viewport?.zoom??10.5,attributionControl:{compact:true}});}catch{setFailed(true);return;}
   map.current=instance;setFailed(false);
   const labels=new Map<number,maplibregl.Marker>();
-  instance.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-right');
-  instance.on('load',()=>{
+  instance.addControl(new maplibregl.NavigationControl({showCompass:true,visualizePitch:true}),'bottom-right');
+  instance.on('error',()=>setNotice('Some map tiles could not load. You can still explore reports in List view.'));
+  instance.on('style.load',()=>{
+   setNotice('');
+
    instance.addSource('areas',{type:'geojson',data:latest.current.geo||{type:'FeatureCollection',features:[]}});
-   instance.addLayer({id:'ward-fill',type:'fill',source:'areas',filter:['==',['get','type'],'ward'],paint:{'fill-color':'#d88282','fill-opacity':0.12}});
-   instance.addLayer({id:'ward-borders',type:'line',source:'areas',paint:{'line-color':'#ba7777','line-width':1,'line-opacity':0.65}});
+   instance.addLayer({id:'ward-fill',type:'fill',source:'areas',filter:['==',['get','type'],'ward'],paint:{'fill-color':'#459e9b','fill-opacity':0.045}});
+   instance.addLayer({id:'ward-borders',type:'line',source:'areas',paint:{'line-color':'#598e95','line-width':1.2,'line-opacity':0.5}});
+   for(const id of ['ward-fill','ward-borders'])instance.setLayoutProperty(id,'visibility',display.current.wards?'visible':'none');
    instance.addSource('reports',{type:'geojson',data:points(latest.current.items),cluster:true,clusterRadius:48,clusterMaxZoom:15,clusterProperties:{resolved_count:['+',['case',['==',['get','status'],'resolved'],1,0]]}});
    instance.addLayer({id:'report-clusters',type:'circle',source:'reports',filter:['has','point_count'],paint:{'circle-color':['case',['==',['get','resolved_count'],['get','point_count']],'#287250',['>',['get','resolved_count'],0],'#896322','#933737'],'circle-opacity':0.94,'circle-radius':['step',['get','point_count'],22,10,27,100,33],'circle-stroke-width':2,'circle-stroke-color':'#ffffff'}});
    instance.addLayer({id:'report-points',type:'circle',source:'reports',filter:['!',['has','point_count']],paint:{'circle-radius':9,'circle-color':['case',['==',['get','status'],'resolved'],'#347257',['match',['get','severity'],'high','#b95045','medium','#cc7d39','#5d8558']],'circle-stroke-color':['case',['==',['get','status'],'resolved'],'#b9dbc5','#ffffff'],'circle-stroke-width':['case',['==',['get','status'],'resolved'],4,2]}});
@@ -55,6 +62,7 @@ export default function CityMap({items,geo,providerKey,onLocation,onReportSelect
    if(!instance.getLayer('report-points'))return;
    const report=instance.queryRenderedFeatures(e.point,{layers:['report-points']})[0];
    if(report){latest.current.onReportSelect?.(String(report.properties.id));return;}
+   if(!instance.getLayer('ward-fill'))return;
    const area=instance.queryRenderedFeatures(e.point,{layers:['ward-fill']})[0];
    if(area?.properties.id)latest.current.onAreaSelect?.(String(area.properties.id));
   });
@@ -65,5 +73,7 @@ export default function CityMap({items,geo,providerKey,onLocation,onReportSelect
  useEffect(()=>{const source=map.current?.getSource('reports') as GeoJSONSource|undefined;source?.setData(points(items));},[items]);
  useEffect(()=>{const source=map.current?.getSource('areas') as GeoJSONSource|undefined;if(geo)source?.setData(geo);},[geo]);
  useEffect(()=>{if(center&&map.current&&!latest.current.viewport){const current=map.current.getCenter();if(Math.abs(current.lng-center.lng)>0.000001||Math.abs(current.lat-center.lat)>0.000001)map.current.flyTo({center:[center.lng,center.lat],zoom:13,essential:false});}},[center]);
- return <><div ref={root} className="city-map" role="region" aria-label="Map of nearby civic reports. A list alternative is available."/>{failed&&<p role="status">The map could not load. Use the List view to explore reports.</p>}</>;
+ useEffect(()=>{if(!viewport||!map.current)return;const current=map.current.getCenter();if(Math.abs(current.lng-viewport.lng)>.000001||Math.abs(current.lat-viewport.lat)>.000001||Math.abs(map.current.getZoom()-viewport.zoom)>.01)map.current.easeTo({center:[viewport.lng,viewport.lat],zoom:viewport.zoom,essential:false});},[viewport?.lat,viewport?.lng,viewport?.zoom]);
+ function toggleWards(){const next=!wards;setWards(next);for(const id of ['ward-fill','ward-borders'])if(map.current?.getLayer(id))map.current.setLayoutProperty(id,'visibility',next?'visible':'none');}
+ return <div className="map-canvas-shell"><div ref={root} className="city-map" role="region" tabIndex={0} aria-label="Map of nearby civic reports. A list alternative is available."/><div className="map-display-controls" aria-label="Map appearance"><button aria-pressed={wards} onClick={toggleWards}><Layers size={15}/>Wards<span className="ward-toggle-indicator" aria-hidden="true"/></button></div>{notice&&<p className="map-provider-notice" role="status">{notice}</p>}{failed&&<p role="status">The map could not load. Use the List view to explore reports.</p>}</div>;
 }
