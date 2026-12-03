@@ -22,6 +22,87 @@ The concept has three participation areas:
 
 The guiding principle is: **reporting matters, fixing matters more**.
 
+## System architecture
+
+CivicQuest is deployed as a **modular monolith**: one Next.js web application and one FastAPI application, with a separate worker for asynchronous jobs. The domain boxes below are modules, not independently deployed microservices. The diagram shows the current application boundaries and the local/cloud adapter choices.
+
+```mermaid
+flowchart TB
+    CITIZEN["Citizen / guest<br/>mobile browser"]
+    STAFF["Moderator / administrator<br/>browser"]
+
+    subgraph EXPERIENCE["Experience layer"]
+        WEB["Next.js · React · TypeScript<br/>responsive web / PWA"]
+    end
+
+    subgraph APP["Application layer · FastAPI modular monolith"]
+        IDENTITY["Identity<br/>guest sessions · provider adapter"]
+        REPORTS["Civic reports<br/>drafts · evidence · status"]
+        GEO["Geospatial & accountability<br/>maps · wards · ownership"]
+        DISCOVERY["Discovery & engagement<br/>feeds · hotspots · community"]
+        TRUST["Trust & safety<br/>moderation · verification · appeals"]
+        PROGRESS["Participation<br/>Civic XP · quests · civic actions"]
+        MEDIA["Media<br/>upload authorization · safe derivatives"]
+    end
+
+    subgraph ASYNC["Asynchronous processing"]
+        QUEUE["Durable job queue<br/>ElasticMQ locally · SQS in cloud"]
+        WORKER["Python background worker<br/>media · classification · notifications"]
+    end
+
+    subgraph DATA["Persistence & state"]
+        POSTGIS[("PostgreSQL + PostGIS<br/>system of record")]
+        REDIS[("Redis<br/>cache · rate limits · ephemeral state")]
+        OBJECTS[("Media storage adapter<br/>local filesystem · S3")]
+    end
+
+    subgraph PROVIDERS["Optional provider integrations"]
+        OAUTH["Google OAuth"]
+        MAPS["Map / geocoding provider"]
+        AI["Bedrock / AI provider"]
+        PUSH["Web Push · VAPID"]
+    end
+
+    CITIZEN --> WEB
+    STAFF --> WEB
+    WEB <-->|"HTTPS / JSON"| API["FastAPI API"]
+    API --> IDENTITY
+    API --> REPORTS
+    API --> GEO
+    API --> DISCOVERY
+    API --> TRUST
+    API --> PROGRESS
+    API --> MEDIA
+
+    IDENTITY --> POSTGIS
+    REPORTS --> POSTGIS
+    GEO --> POSTGIS
+    DISCOVERY --> POSTGIS
+    TRUST --> POSTGIS
+    PROGRESS --> POSTGIS
+    MEDIA --> OBJECTS
+    API --> REDIS
+    GEO --> MAPS
+    IDENTITY -. "when configured" .-> OAUTH
+
+    REPORTS --> QUEUE
+    TRUST --> QUEUE
+    PROGRESS --> QUEUE
+    QUEUE --> WORKER
+    WORKER --> POSTGIS
+    WORKER --> OBJECTS
+    WORKER -. "when configured" .-> AI
+    WORKER -. "when configured" .-> PUSH
+```
+
+In the local Compose stack, the queue is persistent ElasticMQ and uploaded media uses the local filesystem. Cloud deployments can use Amazon SQS and S3 through the same provider boundaries. Google sign-in, map services, AI assistance, and push delivery require operator credentials and are not assumed to be active in a local run.
+
+## Mobile UI flow
+
+The report-capture screen below shows the mobile-first evidence and location step. The [screenshots directory](screenshots%20/) contains additional screens from the reporting, map, and accountability journeys.
+
+![CivicQuest mobile report-capture screen](screenshots%20/report%20garbage%20page.png)
+
 ## Run locally
 
 ```sh
