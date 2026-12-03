@@ -97,12 +97,6 @@ flowchart TB
 
 In the local Compose stack, the queue is persistent ElasticMQ and uploaded media uses the local filesystem. Cloud deployments can use Amazon SQS and S3 through the same provider boundaries. Google sign-in, map services, AI assistance, and push delivery require operator credentials and are not assumed to be active in a local run.
 
-## Mobile UI flow
-
-The report-capture screen below shows the mobile-first evidence and location step. The [screenshots directory](screenshots%20/) contains additional screens from the reporting, map, and accountability journeys.
-
-![CivicQuest mobile report-capture screen](screenshots%20/report%20garbage%20page.png)
-
 ## Run locally
 
 ```sh
@@ -118,6 +112,7 @@ The full local stack, migrations, seed, worker delivery, queue persistence, medi
 
 - Product vision hub: [CivicQuest Product Vision Hub](https://girishbisane8668.atlassian.net/wiki/spaces/~635304b6fc0cc7a600add921/pages/393217/CivicQuest+Product+Vision+Hub)
 - Product vision slides: [CivicQuest Product Vision PDF](CivicQuest_Product_Vision.pdf)
+- Trainer journey and UI flow: [CivicQuest Trainer Journey PDF](CivicQuest%20Screen%20Mockup/CivicQuest%20Trainer%20Journey%20%281%29.pdf)
 - Figma concept: [CivicQuest - Mumbai Product Vision](https://www.figma.com/design/43BWAaDcCrxYLYROLAdOvM/CivicQuest-%E2%80%94-Mumbai-Product-Vision?node-id=1-2&p=f&t=WLBnPNu84pLUJdcw-0)
 - Figma - https://www.figma.com/design/43BWAaDcCrxYLYROLAdOvM/CivicQuest-%E2%80%94-Mumbai-Product-Vision?node-id=33-2&t=SieNNs8eF0lY2Xco-0
 - Target pilot geography: Mumbai, India
